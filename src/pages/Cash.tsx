@@ -1,0 +1,246 @@
+import { BackupDownload } from '../components/BackupDownload';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { LockKeyhole, Printer, UnlockKeyhole } from 'lucide-react';
+import { ApiError, api, can, useQuery } from '../lib/api';
+import type { CashEntry, CashSummary, Page, SessionUser } from '../lib/api';
+import { currency, documentLabel } from '../lib/format';
+import { Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
+
+export function Cash({ user, setCash }: { user: SessionUser; setCash: (value: number) => void }) {
+  const action = useAction();
+  const unlocked = user.cashUntil > Date.now();
+  return <><Heading title="Caixa"/>{unlocked ?
+    <div className="stack"><div className="toolbar no-print">
+      <p className="muted">Sessão de caixa até {new Intl.DateTimeFormat('pt-BR',{ timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(user.cashUntil))}</p>
+      <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => { await api('cash/lock', 'POST'); setCash(0); }, '')}><LockKeyhole size={16}/>Bloquear caixa</button>
+    </div><FormStatus action={action}/>
+    <Ledger user={user} relock={() => setCash(0)}/></div> :
+    <form className="panel stack" onSubmit={event => action.submit(event, async data => {
+      const result = await api<{ cashUntil: number }>('cash/unlock', 'POST', { password: data.get('password') });
+      setCash(result.cashUntil);
+    }, '')}>
+      <h2>Revalide sua senha</h2>
+      <p className="muted">O caixa fica disponível por uma hora após a confirmação.</p>
+      <Field label="Sua senha" name="password" type="password" autoComplete="current-password" required error={action.error}/>
+      <FormStatus action={action}/>
+      <div><button className="primary" disabled={action.pending}><UnlockKeyhole size={16}/>{action.pending ? 'Verificando…' : 'Liberar caixa'}</button></div>
+    </form>}
+  </>;
+}
+
+type Period = 'day' | 'month';
+const views = { general: 'Caixa geral', day: 'Caixa do dia', month: 'Caixa do mês' } as const;
+type CashView = keyof typeof views;
+type Closing = {
+  from: string; to: string; openingBalance: number; opened: CashSummary['opening'];
+  credits: number; debits: number; balance: number;
+};
+type ClosingReport = Closing & { company: { name: string; taxId: string }; rows: CashEntry[]; generatedAt: string };
+
+function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
+  const [view, setView] = useState<CashView>('general');
+  const period = view === 'general' ? null : view;
+  const [day, setDay] = useState(today);
+  const [month, setMonth] = useState(() => today().slice(0, 7));
+  const [printable, setPrintable] = useState<{ period: Period; report: ClosingReport }>();
+  const print = useAction();
+  useEffect(() => {
+    const clearReport = () => setPrintable(undefined);
+    window.addEventListener('afterprint', clearReport);
+    return () => window.removeEventListener('afterprint', clearReport);
+  }, []);
+  const daily = period === 'day';
+  const title = daily ? 'Fechamento do dia' : 'Fechamento do mês';
+  const summary = useQuery<CashSummary>('cash');
+  const list = useList();
+  const closingPath = period ? 'cash/closing?' + new URLSearchParams({ mode: period, date: daily ? day : month }) : null;
+  const closing = useQuery<Closing>(closingPath ? closingPath + '&details=0' : null);
+  const range = closing.data;
+  const entryQuery = new URLSearchParams(list.query);
+  if (range) {
+    entryQuery.set('from', range.from);
+    entryQuery.set('to', range.to);
+  }
+  const entries = useQuery<Page<CashEntry>>(!period || range ? 'cash/entries?' + entryQuery : null);
+  const writable = can(user, 'cash.write');
+  useEffect(() => {
+    for (const error of [summary.error, entries.error, closing.error, print.error]) {
+      if (error instanceof ApiError && error.field === 'reauth') relock();
+    }
+  }, [summary.error, entries.error, closing.error, print.error, relock]);
+  const refresh = () => { summary.reload(); closing.reload(); entries.reload(); };
+  return <>
+    <div className="stack no-print">
+      <section className="panel stack">
+        <div className="toolbar">
+          <div className="actions" role="group" aria-label="Período do caixa">
+            {(Object.keys(views) as CashView[]).map(key => <button key={key} type="button"
+              className={view === key ? 'primary' : 'secondary'} aria-pressed={view === key}
+              onClick={() => { setView(key); list.setPage(1); }}>{views[key]}</button>)}
+          </div>
+          <BackupDownload user={user} onExpired={relock}/>
+        </div>
+        {period ? <>
+          <div className="toolbar cash-period">
+            <h2>{title}</h2>
+            <Field label={daily ? 'Data do fechamento' : 'Mês do fechamento'} type={daily ? 'date' : 'month'} value={daily ? day : month}
+              onChange={event => {
+                if (!event.target.value) return;
+                (daily ? setDay : setMonth)(event.target.value);
+                list.setPage(1);
+              }}/>
+          </div>
+          <Load {...closing} retry={closing.reload}>
+            {range && closingPath && <>
+              <div className="cards">
+                <Metric label="Saldo anterior" value={range.openingBalance}/>
+                <Metric label="Entradas do período" value={range.credits}/>
+                <Metric label="Saídas do período" value={range.debits}/>
+                <Metric label="Saldo final do período" value={range.balance}/>
+              </div>
+              {range.opened && <p className="muted">Abertura de {currency(range.opened.amount)} registrada em {showDate(range.opened.date)} · {range.opened.author}</p>}
+              <div><button className="secondary" disabled={print.pending} onClick={() => void print.run(async () => {
+                const report = await api<ClosingReport>(closingPath + '&details=1');
+                flushSync(() => setPrintable({ period, report }));
+                window.print();
+              }, '')}><Printer size={17}/>{print.pending ? 'Preparando…' : 'Imprimir ' + title.toLowerCase()}</button></div>
+            </>}
+          </Load>
+        </> : <Load {...summary} retry={summary.reload}>
+          {summary.data && <>
+            <h2>Resumo geral</h2>
+            <div className="cards">
+              <Metric label="Saldo geral" value={summary.data.balance}/>
+              <Metric label="Total de entradas" value={summary.data.credits}/>
+              <Metric label="Total de saídas" value={summary.data.debits}/>
+            </div>
+            {summary.data.opening && <p className="muted">Abertura de {currency(summary.data.opening.amount)} em {showDate(summary.data.opening.date)} · {summary.data.opening.author}</p>}
+          </>}
+        </Load>}
+        <FormStatus action={print}/>
+      </section>
+      <Load {...summary} retry={summary.reload}>
+        {summary.data && writable && <CashForm key={String(Boolean(summary.data.opening))} opened={Boolean(summary.data.opening)}
+          minDate={summary.data.opening?.date} fiscal={can(user,'fiscal.read')} onSaved={refresh} onExpired={relock}/>}
+      </Load>
+      <section className="panel stack">
+        <h2>{period ? (daily ? 'Movimentações do dia' : 'Movimentações do mês') : 'Todas as movimentações'}</h2>
+        <SearchBar onSubmit={list.apply} placeholder="Descrição do lançamento">
+          {!period && <>
+            <Field label="De" name="from" type="date" defaultValue={list.params.get('from') ?? undefined}/>
+            <Field label="Até" name="to" type="date" defaultValue={list.params.get('to') ?? undefined}/>
+          </>}
+          <Field label="Tipo" name="kind" options={[option('','Todos'),option('entrada','Entradas'),option('saída','Saídas')]}/>
+        </SearchBar>
+        <Load loading={closing.loading || entries.loading} error={closing.error ?? entries.error} retry={closing.error ? closing.reload : entries.reload}>
+          {!entries.data?.rows.length ? <Empty>Nenhuma movimentação neste período.</Empty> : entries.data.rows.map(row =>
+            <Entry key={row.id} row={row} writable={writable} onSaved={refresh} onExpired={relock}/>)}
+          <Pager page={list.page} setPage={list.setPage} more={entries.data?.more}/>
+        </Load>
+      </section>
+    </div>
+    {printable && <PrintedClosing {...printable}/>}
+  </>;
+}
+export function CashClosingPage({ user, mode }: { user: SessionUser; mode: Period }) {
+  const daily = mode === 'day';
+  const [selected, setSelected] = useState(() => new URLSearchParams(location.search).get('date') || (daily ? today() : today().slice(0, 7)));
+  const unlocked = user.cashUntil > Date.now();
+  const query = new URLSearchParams({ mode, date: selected, details: '1' });
+  const closing = useQuery<ClosingReport>(unlocked ? 'cash/closing?' + query : null);
+  return <>
+    <Heading title={daily ? 'Fechamento do dia' : 'Fechamento do mês'}/>
+    <div className="stack">
+      <div className="actions no-print">
+        <Link className="secondary" to="/caixa">Voltar ao caixa</Link>
+        {unlocked && <Field label={daily ? 'Data do fechamento' : 'Mês do fechamento'} type={daily ? 'date' : 'month'} value={selected}
+          onChange={event => { if (event.target.value) setSelected(event.target.value); }}/>}
+        {unlocked && closing.data && <button className="secondary" onClick={() => window.print()}><Printer size={17}/>Imprimir fechamento</button>}
+      </div>
+      {unlocked ? <Load {...closing} retry={closing.reload}>
+        {closing.data && <PrintedClosing period={mode} report={closing.data} preview/>}
+      </Load> : <Empty>Volte ao caixa para revalidar sua senha.</Empty>}
+    </div>
+  </>;
+}
+function PrintedClosing({ period, report, preview }: { period: Period; report: ClosingReport; preview?: boolean }) {
+  return <article className={'document cash-print' + (preview ? ' cash-print-preview' : '')}>
+    <header>
+      <h2>{report.company.name}</h2>
+      <p>CNPJ {documentLabel(report.company.taxId)}</p>
+      <h3>{period === 'day' ? 'Fechamento do dia' : 'Fechamento do mês'}</h3>
+      <p>{report.from === report.to ? showDate(report.from) : showDate(report.from) + ' a ' + showDate(report.to)}</p>
+    </header>
+    <dl className="print-totals">
+      <dt>Saldo anterior</dt><dd>{currency(report.openingBalance)}</dd>
+      {report.opened && <><dt>Abertura no período</dt><dd>{currency(report.opened.amount)}</dd></>}
+      <dt>Entradas</dt><dd>{currency(report.credits)}</dd>
+      <dt>Saídas</dt><dd>{currency(report.debits)}</dd>
+      <dt><strong>Saldo final</strong></dt><dd><strong>{currency(report.balance)}</strong></dd>
+    </dl>
+    <table>
+      <thead><tr><th scope="col">Data</th><th scope="col">Lançamento</th><th scope="col">Tipo</th><th scope="col" className="numeric">Valor</th></tr></thead>
+      <tbody>{report.rows.length ? report.rows.map(row => <tr key={row.id}>
+        <td>{showDate(row.date)}</td>
+        <td>#{row.id} · {row.description}{row.reversalOf ? ' · Estorno de #' + row.reversalOf : ''}</td>
+        <td>{row.kind}</td><td className="numeric">{currency(row.amount)}</td>
+      </tr>) : <tr><td colSpan={4}>Nenhuma movimentação neste período.</td></tr>}</tbody>
+    </table>
+    <p>Gerado em {showTime(report.generatedAt)}</p>
+  </article>;
+}
+function Metric({ label, value }: { label: string; value: number }) {
+  return <div className="panel metric"><span className="muted">{label}</span><strong>{currency(value)}</strong></div>;
+}
+
+function CashForm({ opened, minDate, fiscal, onSaved, onExpired }: { opened: boolean; minDate?: string; fiscal: boolean; onSaved: () => void; onExpired: () => void }) {
+  const action = useAction();
+  const request = useRef(crypto.randomUUID());
+  const [count, setCount] = useState(0);
+  useEffect(() => { if (action.error instanceof ApiError && action.error.field === 'reauth') onExpired(); }, [action.error, onExpired]);
+  return <form className="panel stack" key={count} onSubmit={event => action.submit(event, async data => {
+    const amount = moneyValue(data.get('amount'), 'amount');
+    await api(opened ? 'cash/entries' : 'cash/opening', 'POST', { ...Object.fromEntries(data), amount, requestKey: request.current });
+    request.current = crypto.randomUUID();
+    setCount(value => value + 1);
+    onSaved();
+  }, opened ? 'Lançamento confirmado.' : 'Saldo inicial confirmado.')}>
+    <h2>{opened ? 'Novo lançamento' : 'Saldo de abertura'}</h2>
+    <fieldset className="form-grid" disabled={action.pending}>
+      {opened && <Field name="kind" label="Tipo" options={[option('entrada','Entrada'),option('saída','Saída')]} error={action.error}/>}
+      <Money name="amount" label={opened ? 'Valor' : 'Saldo inicial'} error={action.error} required/>
+      <Field name="date" label="Data" type="date" defaultValue={minDate && minDate > today() ? minDate : today()} min={minDate} required error={action.error}/>
+      {opened && <>
+        <Field name="description" label="Descrição" maxLength={600} required error={action.error}/>
+        <Picker type="services" name="serviceId" label="Serviço" error={action.error}/>
+        {fiscal ? <Picker type="documents" name="documentId" label="Documento" error={action.error}/> :
+          <Field type="number" name="documentId" label="Identificador do documento" min={1} error={action.error}/>}
+      </>}
+    </fieldset>
+    <FormStatus action={action}/>
+    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Confirmando…' : opened ? 'Confirmar lançamento' : 'Confirmar abertura'}</button></div>
+  </form>;
+}
+function Entry({ row, writable, onSaved, onExpired }: { row: CashEntry; writable: boolean; onSaved: () => void; onExpired: () => void }) {
+  const action = useAction();
+  const [open, setOpen] = useState(false);
+  const request = useRef(crypto.randomUUID());
+  useEffect(() => { if (action.error instanceof ApiError && action.error.field === 'reauth') onExpired(); }, [action.error, onExpired]);
+  return <div className="stack item">
+    <div className="record"><div>
+      <strong>#{row.id} · {row.description}</strong><p>{showDate(row.date)} · {row.kind} · {row.author}</p>
+      {(row.serviceId || row.documentId) && <p>{row.serviceId ? 'Serviço #' + row.serviceId + ' ' : ''}{row.documentId ? 'Documento #' + row.documentId : ''}</p>}
+      {(row.reversalOf || row.reversedBy) && <p>{row.reversalOf ? 'Estorno do lançamento #' + row.reversalOf : 'Estornado pelo lançamento #' + row.reversedBy}</p>}
+    </div><strong className="numeric">{currency(row.amount)}</strong></div>
+    {writable && !row.reversalOf && !row.reversedBy && <div><button className="secondary danger" onClick={() => setOpen(value => !value)}>{open ? 'Fechar estorno' : 'Estornar'}</button></div>}
+    {open && <form className="fields-inline" onSubmit={event => action.submit(event, async data => {
+      await api('cash/entries/' + row.id + '/reverse', 'POST', { reason: data.get('reason'), requestKey: request.current });
+      setOpen(false); onSaved();
+    }, 'Estorno registrado.')}>
+      <Field name="reason" label="Motivo do estorno" maxLength={500} required error={action.error}/>
+      <button className="secondary danger" disabled={action.pending}>Confirmar estorno</button>
+    </form>}
+    <FormStatus action={action}/>
+  </div>;
+}

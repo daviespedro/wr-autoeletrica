@@ -1,0 +1,189 @@
+import { useEffect, useState } from 'react';
+import { Download, Plus } from 'lucide-react';
+import { api, ApiError, can, useQuery } from '../lib/api';
+import type { Page, SessionUser } from '../lib/api';
+import { serializeAttachment, fileTypes } from '../lib/attachments';
+import { currency } from '../lib/format';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Picker, SearchBar, moneyValue, option, showTime, useAction, useList } from '../components/ui';
+
+type Vehicle = { id:string; cliente_id:number; clientName:string; placa:string; modelo:string; marca:string; ano:number|null; cor:string; version:number };
+type Item = { id?:string; tipo:'peca'|'servico'; descricao:string; quantidade:number; valor_unitario:number; subtotal?:number };
+type Quote = {
+  id:string; numero:number; cliente_id:number; clientName:string; veiculo_id:string; placa:string; modelo:string;
+  status:string; descricao_problema:string; desconto:number; valor_total:number; observacoes:string; updated_at:string; version:number;
+  items:Item[]; attachments:{id:number; filename:string; category:string; pending_delete:number}[];
+};
+const states: Record<string, string> = { rascunho:'Rascunho', enviado:'Enviado', aprovado:'Aprovado', concluido:'Concluído', cancelado:'Cancelado' };
+const transitions: Record<string,string[]> = { rascunho:['enviado','cancelado'], enviado:['rascunho','aprovado','cancelado'], aprovado:['concluido','cancelado'] };
+const categories = ['Nota fiscal','Boleto','Outro'];
+
+export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:SessionUser}) {
+  const quotes = mode === 'quotes';
+  const root = quotes ? '/orcamentos' : '/veiculos';
+  const list = useList();
+  const [previous, setPrevious] = useState<(Quote|Vehicle)[]>([]);
+  const result = useQuery<Page<Quote|Vehicle>>(mode + '?' + list.query);
+  const rows = [...new Map([...previous, ...(result.data?.rows ?? [])].map(row => [row.id, row])).values()];
+  return <><Heading title={quotes ? 'Orçamentos' : 'Veículos'}/><div className="stack">
+    {can(user,'services.write') && <div className="actions"><Add to={root + '/novo'}>{quotes ? 'Novo orçamento' : 'Cadastrar veículo'}</Add>
+      {quotes && <Link className="secondary" to="/veiculos">Ver veículos</Link>}</div>}
+    <section className="panel stack">
+      <SearchBar onSubmit={event => { setPrevious([]); list.apply(event); }} placeholder={quotes ? 'Placa, cliente ou número' : 'Placa, modelo ou cliente'}/>
+      {rows.map(row => <div key={row.id} className="record">
+          <div><strong>{'numero' in row ? '#' + row.numero + ' · ' : ''}{row.placa} · {row.modelo}</strong>
+            <p>{row.clientName}{'numero' in row ? ' · ' + states[row.status] + (typeof row.valor_total === 'number' ? ' · ' + currency(row.valor_total) : '') : ''}</p></div>
+          <Link className="secondary" to={root + '/' + row.id}>{quotes ? 'Abrir orçamento' : 'Abrir cadastro'}</Link>
+        </div>)}
+      <Load {...result} retry={result.reload}>
+        {!rows.length && <Empty/>}
+        {result.data?.more && <div><button className="secondary" onClick={() => {
+          setPrevious(rows);
+          list.setPage(list.page + 1);
+        }}>Carregar mais</button></div>}
+      </Load>
+    </section>
+  </div></>;
+}
+
+export function VehiclePage({ id, user, navigate }: {id?:string; user:SessionUser; navigate:(to:string)=>void}) {
+  const result = useQuery<Vehicle>(id ? 'vehicles/'+id : null);
+  const action = useAction();
+  const vehicle = result.data;
+  return <><Heading title={vehicle?.placa ?? (id ? 'Cadastro do veículo' : 'Cadastrar veículo')}/>
+    <div className="stack"><div><Link className="secondary" to="/veiculos">Voltar para veículos</Link></div>
+      <Load {...result} retry={result.reload}>
+        <form className="panel stack" key={vehicle?.version} onSubmit={event => action.submit(event, async data => {
+          const { id: savedId } = await api<{id:string}>(id ? 'vehicles/'+id : 'vehicles', id ? 'PUT' : 'POST', {
+            ...Object.fromEntries(data), ano: data.get('ano') ? Number(data.get('ano')) : null, version:vehicle?.version
+          });
+          if (id) result.reload(); else navigate('/veiculos/'+savedId);
+        })}>
+          <fieldset className="form-grid" disabled={!can(user,'services.write') || action.pending}>
+            <Picker type="clients" name="cliente_id" label="Cliente" required selected={vehicle ? {id:vehicle.cliente_id,name:vehicle.clientName} : null} error={action.error}/>
+            <Field name="placa" label="Placa" defaultValue={vehicle?.placa} maxLength={9} required error={action.error}/>
+            <Field name="modelo" label="Modelo" defaultValue={vehicle?.modelo} required error={action.error}/>
+            <Field name="marca" label="Marca" defaultValue={vehicle?.marca} error={action.error}/>
+            <Field name="ano" label="Ano" type="number" min={1900} max={2100} defaultValue={vehicle?.ano ?? ''} error={action.error}/>
+            <Field name="cor" label="Cor" defaultValue={vehicle?.cor} error={action.error}/>
+          </fieldset>
+          <FormStatus action={action}/>
+          {can(user,'services.write') && <div><button className="primary" disabled={action.pending}>Salvar veículo</button></div>}
+        </form>
+      </Load>
+    </div></>;
+}
+export function QuotePage({ id, user, navigate }: {id?:string; user:SessionUser; navigate:(path:string, message?:string)=>void}) {
+  const result = useQuery<Quote>(id ? 'quotes/'+id : null);
+  const quote = result.data;
+  return <><Heading title={quote ? 'Orçamento #' + quote.numero : id ? 'Orçamento' : 'Novo orçamento'}/>
+    <div className="stack"><div><Link className="secondary" to="/orcamentos">Voltar para orçamentos</Link></div>
+      <Load {...result} retry={result.reload}>{null}</Load>
+      {(!id || quote) && can(user,'services.read') && <QuoteForm key={quote?.version} quote={quote} user={user}
+        saved={savedId => id ? result.reload() : navigate('/orcamentos/'+savedId,'Orçamento salvo.')}/>}
+      {quote && can(user,'fiscal.read') && <QuoteAttachments quote={quote} user={user} reload={result.reload}/>}
+    </div></>;
+}
+function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; saved:(id:string)=>void}) {
+  const action = useAction();
+  const [client, setClient] = useState(quote?.cliente_id);
+  const [dirty, setDirty] = useState(false);
+  const [itemRows, setItemRows] = useState(() => (quote?.items ?? []).map(value => ({ key:crypto.randomUUID(), value })));
+  const writable = can(user,'services.write') && (!quote || Boolean(transitions[quote.status]));
+  const status = quote?.status ?? 'rascunho';
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  return <form className="panel stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
+    const items = itemRows.map(({key}) => ({
+      tipo:data.get('kind-'+key), descricao:data.get('text-'+key),
+      quantidade:Math.round(Number(String(data.get('qty-'+key)).replace(',','.')) * 1000),
+      valor_unitario:moneyValue(data.get('price-'+key),'items')
+    }));
+    const row = await api<{id:string}>(quote ? 'quotes/'+quote.id : 'quotes', quote ? 'PUT' : 'POST', {
+      ...Object.fromEntries(data), desconto:moneyValue(data.get('desconto'),'desconto'), items, version:quote?.version
+    });
+    setDirty(false);
+    saved(row.id);
+  })}>
+    {quote && <p className="muted">Última alteração em {showTime(quote.updated_at)} · Total registrado {currency(quote.valor_total)}</p>}
+    <fieldset disabled={!writable || action.pending} className="form-grid">
+      <Picker type="clients" name="cliente_id" label="Cliente" error={action.error} required onSelect={value => setClient(value?.id)}
+        selected={quote ? {id:quote.cliente_id,name:quote.clientName} : null}/>
+      {client && <VehiclePicker key={client} client={client} current={quote?.cliente_id === client ? quote : undefined} error={action.error}/>}
+      <Field name="status" label="Estado" defaultValue={status} options={[status,...(transitions[status] ?? [])].map(value=>option(value,states[value]))} error={action.error}/>
+      <Money name="desconto" label="Desconto" value={quote?.desconto ?? 0} error={action.error} required/>
+      <Field name="descricao_problema" label="Descrição do problema" multiline defaultValue={quote?.descricao_problema} error={action.error}/>
+      <Field name="observacoes" label="Observações" multiline defaultValue={quote?.observacoes} error={action.error}/>
+    </fieldset>
+    <div className="toolbar"><h2>Itens do orçamento</h2>{writable && <button className="secondary" type="button" disabled={action.pending} onClick={() => {
+      setDirty(true);
+      setItemRows(rows=>[...rows,{key:crypto.randomUUID(),value:{tipo:'peca',descricao:'',quantidade:1000,valor_unitario:0}}]);
+    }}><Plus size={16}/>Adicionar item</button>}</div>
+    {!itemRows.length && <Empty>Inclua peças e serviços para calcular o total.</Empty>}
+    {itemRows.map(({key,value},index) => <fieldset key={key} className="item stack" disabled={!writable || action.pending}>
+      <legend>Item {index+1}</legend>
+      <div className="form-grid">
+        <Field label="Tipo" name={'kind-'+key} defaultValue={value.tipo} options={[option('peca','Peça'),option('servico','Serviço')]}/>
+        <Field label="Descrição do item" name={'text-'+key} defaultValue={value.descricao} required/>
+        <Field label="Quantidade" name={'qty-'+key} defaultValue={value.quantidade/1000} type="number" min="0.001" step="0.001" required/>
+        <Money label="Valor unitário" name={'price-'+key} value={value.valor_unitario} required/>
+      </div>
+      {value.subtotal != null && <p>Subtotal registrado {currency(value.subtotal)}</p>}
+      {writable && <div><button type="button" className="secondary danger" onClick={() => {
+        setDirty(true);
+        setItemRows(rows => rows.filter(row=>row.key!==key));
+      }}>Remover item</button></div>}
+    </fieldset>)}
+    <FormStatus action={action}/>
+    {writable && <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar orçamento'}</button></div>}
+  </form>;
+}
+function VehiclePicker({ client, current, error }: {client:number; current?:Quote; error?:Error}) {
+  const [q, setQ] = useState('');
+  const [selected, setSelected] = useState(current ? {value:current.veiculo_id,label:current.placa+' · '+current.modelo} : option('','Selecione um veículo'));
+  const result=useQuery<Page<Vehicle>>('vehicles?'+new URLSearchParams({ clientId:String(client), q, limit:'30' }));
+  const choices=(result.data?.rows ?? []).map(vehicle=>option(vehicle.id,vehicle.placa+' · '+vehicle.modelo));
+  if (selected.value && !choices.some(value=>value.value===selected.value)) choices.unshift(selected);
+  return <div className="stack">
+    <Field name="veiculo_id" label="Veículo" defaultValue={selected.value} required error={error} options={[option('','Selecione um veículo'),...choices]}
+      onChange={event=>setSelected(choices.find(choice=>choice.value===event.target.value) ?? option('','Selecione um veículo'))}/>
+    <Field label="Buscar veículo por placa ou modelo" type="search" value={q} onChange={event=>setQ(event.target.value)}/>
+    <Load {...result} retry={result.reload}>{!result.data?.rows.length && !selected.value && <Link to="/veiculos/novo">Cadastrar veículo</Link>}</Load>
+  </div>;
+}
+function QuoteAttachments({quote,user,reload}: {quote:Quote;user:SessionUser;reload:()=>void}) {
+  const action=useAction();
+  return <section className="panel stack"><h2>Notas fiscais e comprovantes</h2>
+    {quote.attachments.length ? quote.attachments.map(doc=><div className="record" key={doc.id}>
+      <div><strong>{doc.filename}</strong><p>{doc.category}</p></div>
+      <div className="actions">{!doc.pending_delete && <>
+        <a className="secondary" href={'/api/documents/'+doc.id+'/download'}><Download size={16}/>Baixar</a>
+        <Link to={'/documentos/'+doc.id} className="secondary">Ver documento</Link>
+      </>}
+      {can(user,'fiscal.write') && <button className="secondary danger" disabled={action.pending} onClick={() => {
+        if (!window.confirm('Excluir definitivamente este arquivo do orçamento?')) return;
+        void action.run(async () => {
+          try { await api('quotes/'+quote.id+'/documents/'+doc.id, 'DELETE'); }
+          finally { reload(); }
+        },'Arquivo excluído.');
+      }}>{doc.pending_delete ? 'Tentar exclusão novamente' : 'Excluir anexo'}</button>}</div>
+    </div>) : <Empty>Nenhum anexo registrado.</Empty>}
+    {can(user,'fiscal.write') && <form className="stack" onSubmit={event => {
+      const form=event.currentTarget;
+      action.submit(event,async data=>{
+        const file=data.get('file');
+        if(!(file instanceof File)||!file.name) throw new ApiError('Selecione um arquivo.',422,'file');
+        await api('quotes/'+quote.id+'/documents','POST',{files:[await serializeAttachment(file,String(data.get('category')))]});
+        form.reset(); reload();
+      },'Arquivo salvo.');
+    }}>
+      <div className="form-grid"><Field type="file" name="file" label="Arquivo" accept={fileTypes} required error={action.error}/>
+        <Field label="Categoria" name="category" options={categories.map(value=>option(value))}/></div>
+      <p className="muted">PDF até 2 MB. XML preservado e fotos reduzidas antes do envio.</p>
+      <FormStatus action={action}/><div><button className="secondary" disabled={action.pending}>Anexar documento</button></div>
+    </form>}
+  </section>;
+}

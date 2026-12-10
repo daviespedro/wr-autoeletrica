@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+*.tsbuildinfo
+.env*
+*.sqlite*
+.playwright-mcp/
+
+!.env.example
+
+supabase/.temp/

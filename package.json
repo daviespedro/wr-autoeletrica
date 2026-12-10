@@ -1,0 +1,39 @@
+{
+  "name": "wr-autoeletrica",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.mjs --dev",
+    "build": "tsc -b && vite build",
+    "start": "node server/index.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "admin": "node server/admin.mjs",
+    "cloud": "node --env-file-if-exists=.env.local server/cloud-admin.mjs",
+    "start:cloud": "node --env-file=.env.local server/index.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow": "^5.2.5",
+    "@fontsource/chakra-petch": "^5.2.5",
+    "@supabase/supabase-js": "^2.120.0",
+    "browser-image-compression": "^2.0.2",
+    "lucide-react": "^0.468.0",
+    "pg": "^8.23.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "saxes": "6.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.8.3",
+    "vite": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

@@ -1,0 +1,137 @@
+import { useState } from 'react';
+import { Printer, Plus } from 'lucide-react';
+import { api, can, useQuery } from '../lib/api';
+import type { Item, Page, Service, SessionUser } from '../lib/api';
+import { currency, documentLabel } from '../lib/format';
+import { Brand } from './Account';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
+
+export function Services({ user }: { user: SessionUser }) {
+  const list = useList();
+  const result = useQuery<Page<Service>>('services?' + list.query);
+  return <><Heading title="Serviços"/><div className="stack">
+    {can(user, 'services.write') && <div><Add to="/servicos/novo">Novo serviço</Add></div>}
+    <section className="panel stack">
+      <SearchBar onSubmit={list.apply} placeholder="Cliente, descrição ou número" dates>
+        <Field label="Estado" name="status" options={['', 'rascunho', 'concluído', 'cancelado'].map(value => option(value, value || 'Todos'))}/>
+      </SearchBar>
+      <Load {...result} retry={result.reload}>
+        {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => <div className="record" key={row.id}>
+          <div><strong>#{row.id} · {row.description || 'Sem descrição'}</strong><p>{row.clientName} · {showDate(row.date)} · {row.status} · {currency(row.total)}</p></div>
+          <Link className="secondary" to={'/servicos/' + row.id}>Ver serviço</Link>
+        </div>)}
+        <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
+      </Load>
+    </section>
+  </div></>;
+}
+export function ServicePage({ id, printable, user, navigate }: { id?: number; printable?: boolean; user: SessionUser; navigate: (to: string) => void }) {
+  const result = useQuery<Service>(id ? 'services/' + id : null);
+  const row = result.data;
+  const [dirty, setDirty] = useState(false);
+  const writable = can(user, 'services.write');
+  return <>
+    <Heading title={id ? printable ? 'Comprovante de serviço' : 'Serviço #' + id : 'Novo serviço'}/>
+    <div className="stack">
+      <div className="actions no-print"><Link className="secondary" to={printable ? '/servicos/' + id : '/servicos'}>Voltar</Link>
+        {row && !printable && <Link className="secondary" to={'/recibos/servico/' + row.id}>Recibos do serviço</Link>}
+        {row?.status === 'concluído' && !printable && writable && <Link className="secondary" to={'/recibos/novo/' + row.id}>Novo recibo</Link>}
+        {row?.snapshot && !printable && <Link className="secondary" to={`/servicos/${id}/comprovante`}><Printer size={16}/>Ver comprovante</Link>}
+      </div>
+      <Load {...result} retry={result.reload}>
+        {printable && row ? <Receipt row={row}/> : <>
+          {row && <div className="panel stack">
+            <div className="toolbar"><h2>{row.clientName}</h2><span className="muted">{row.status} · {showDate(row.date)}</span></div>
+            <p>{row.description || 'Sem descrição'}</p>
+            {row.items.length > 0 && <ItemsTable items={row.items}/>}
+            <p>Mão de obra {currency(row.labor)} · <strong>Total {currency(row.total)}</strong></p>
+            {row.cancelReason && row.canceledAt && <p className="muted">Cancelado em {showTime(row.canceledAt)}. Motivo: {row.cancelReason}</p>}
+            {row.status === 'concluído' && can(user,'communication.write') && <Whatsapp client={row.clientId} event="serviço concluído" serviceId={row.id}/>}
+          </div>}
+          {writable && (!id || row?.status === 'rascunho') && <ServiceForm key={row?.version} row={row} onChange={() => setDirty(true)} onSaved={saved => { setDirty(false); if (id) result.reload(); else navigate('/servicos/' + saved.id); }}/>}
+          {writable && row && row.status !== 'cancelado' && <ServiceActions key={row.version} row={row} reload={result.reload} dirty={dirty}/>}
+        </>}
+      </Load>
+    </div>
+  </>;
+}
+function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () => void; onSaved: (value: Service) => void }) {
+  const action = useAction();
+  const [items, setItems] = useState<{ key: string; item?: Item; picked?: number; price: number }[]>(() => (row?.items ?? []).map(item => ({ key: crypto.randomUUID(), item, price: item.unitPrice })));
+  return <form className="panel stack" onChange={event => { if (event.target instanceof Element && event.target.hasAttribute('name')) onChange(); }} onSubmit={event => action.submit(event, async data => {
+    const values = Object.fromEntries(data);
+    const draft = {
+      clientId: values.clientId, date: values.date, description: values.description, labor: moneyValue(data.get('labor'), 'labor'), version: row?.version,
+      items: items.map((entry, index) => ({
+        partId: data.get('item-' + entry.key), quantity: Number(data.get('quantity-' + entry.key)),
+        unitPrice: moneyValue(data.get('price-' + entry.key), 'items.' + index + '.unitPrice')
+      }))
+    };
+    onSaved(await api<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', draft));
+  })}>
+    <h2>{row ? 'Editar rascunho' : 'Dados do atendimento'}</h2>
+    <div className="form-grid">
+      <Picker onSelect={onChange} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>
+      <Field label="Data do atendimento" name="date" type="date" required defaultValue={row?.date ?? today()} error={action.error}/>
+      <Field label="Descrição do trabalho" name="description" multiline maxLength={3000} defaultValue={row?.description} error={action.error}/>
+      <Money name="labor" label="Mão de obra" value={row?.labor ?? 0} required error={action.error}/>
+    </div>
+    <div className="toolbar"><h3>Peças utilizadas</h3><button type="button" className="secondary" onClick={() => { onChange(); setItems(value => [...value, { key: crypto.randomUUID(), price: 0 }]); }}><Plus size={16}/>Adicionar peça</button></div>
+    {items.map((entry, index) => <div className="item stack" key={entry.key}>
+      <div className="form-grid">
+        <Picker type="parts" name={'item-' + entry.key} label={'Peça ' + (index + 1)} required field={`items.${index}.partId`} error={action.error} selected={entry.item ? { id: entry.item.partId, name: entry.item.name, code: entry.item.code } : null}
+          onSelect={part => { onChange(); setItems(values => values.map(value => value.key === entry.key ? { ...value, picked: part?.id, price: part?.price ?? 0 } : value)); }}/>
+        <Field label="Quantidade" name={'quantity-' + entry.key} field={`items.${index}.quantity`} type="number" required min={1} max={100000} defaultValue={entry.item?.quantity ?? 1} error={action.error}/>
+        <Money key={entry.picked ?? entry.item?.partId} name={'price-' + entry.key} label="Preço unitário" field={`items.${index}.unitPrice`} value={entry.price} required error={action.error}/>
+      </div>
+      <div><button type="button" className="secondary danger" onClick={() => { onChange(); setItems(values => values.filter(value => value.key !== entry.key)); }}>Remover peça</button></div>
+    </div>)}
+    <FormStatus action={action}/>
+    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar rascunho'}</button></div>
+  </form>;
+}
+function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => void; dirty: boolean }) {
+  const action = useAction();
+  const [cancel, setCancel] = useState(false);
+  return <section className="panel stack">
+    <div className="actions">
+      {row.status === 'rascunho' && <button className="primary" disabled={action.pending || dirty || !row.description} onClick={() => void action.run(async () => {
+        await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
+      })}>Concluir serviço</button>}
+      {row.status === 'rascunho' ? <button className="secondary danger" disabled={action.pending} onClick={() => {
+        if (window.confirm('Descartar este rascunho de serviço?')) void action.run(async () => {
+          await api('services/' + row.id + '/cancel', 'POST', { version: row.version, discard: true }); reload();
+        });
+      }}>Descartar rascunho</button> : <button className="secondary danger" onClick={() => setCancel(value => !value)}>{cancel ? 'Fechar cancelamento' : 'Cancelar serviço'}</button>}
+    </div>
+    {dirty && <p className="muted">Salve o rascunho antes de concluir.</p>}
+    {cancel && <form className="stack" onSubmit={event => action.submit(event, async data => {
+      await api('services/' + row.id + '/cancel', 'POST', { version: row.version, reason: data.get('reason') }); reload();
+    })}><Field name="reason" label="Motivo do cancelamento" required maxLength={600} error={action.error}/>
+      <div><button className="secondary danger" disabled={action.pending}>Confirmar cancelamento</button></div>
+    </form>}
+    <FormStatus action={action}/>
+  </section>;
+}
+function ItemsTable({ items }: { items: Item[] }) {
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label="Peças do serviço">
+    <table><thead><tr><th scope="col">Peça</th><th scope="col" className="numeric">Qtd.</th><th scope="col" className="numeric">Unitário</th><th scope="col" className="numeric">Subtotal</th></tr></thead>
+      <tbody>{items.map((item, index) => <tr key={index}><td>{item.code} · {item.name}</td><td className="numeric">{item.quantity}</td><td className="numeric">{currency(item.unitPrice)}</td><td className="numeric">{currency(item.subtotal)}</td></tr>)}</tbody>
+    </table>
+  </div>;
+}
+function Receipt({ row }: { row: Service }) {
+  if (!row.snapshot) return <Empty>O comprovante fica disponível após a conclusão do serviço.</Empty>;
+  const { company, client } = row.snapshot;
+  return <>
+    <div className="no-print"><button className="primary" onClick={() => window.print()}><Printer size={17}/>Imprimir ou salvar PDF</button></div>
+    <article className="document stack">
+      <header className="receipt-heading"><Brand decorative/><div><h2>{company.name}</h2><p>CNPJ {documentLabel(company.taxId)}</p><p>{[company.address, company.phone, company.email].filter(Boolean).join(' · ')}</p></div></header>
+      <div><h3>Comprovante de serviço — sem valor fiscal</h3><p>Serviço #{row.id} · {showDate(row.date)}</p>{row.status === 'cancelado' && <strong>Serviço cancelado</strong>}</div>
+      <div><strong>{client.name}</strong><p>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</p></div>
+      <p>{row.description}</p>
+      {row.items.length > 0 && <ItemsTable items={row.items}/>}
+      <div><p>Mão de obra {currency(row.labor)}</p><strong>Total do serviço {currency(row.total)}</strong></div>
+    </article>
+  </>;
+}

@@ -1,0 +1,239 @@
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { audit, now } from './db.mjs';
+import { verifyCloudPassword } from './supabase.mjs';
+import { withTransaction } from './persistence.mjs';
+import { check, found, id, page, pick, search, str, version } from './validation.mjs';
+
+export const permissionLabels = {
+  'company.read': 'Consultar empresa', 'company.write': 'Editar empresa',
+  'clients.read': 'Consultar clientes', 'clients.write': 'Editar clientes',
+  'suppliers.read': 'Consultar fornecedores', 'suppliers.write': 'Editar fornecedores',
+  'parts.read': 'Consultar peças', 'parts.write': 'Editar peças',
+  'services.read': 'Consultar serviços', 'services.write': 'Editar serviços',
+  'fiscal.read': 'Consultar notas e documentos', 'fiscal.write': 'Editar notas e documentos',
+  'cash.read': 'Consultar caixa', 'cash.write': 'Movimentar caixa',
+  'users.read': 'Consultar usuários', 'users.write': 'Administrar usuários',
+  'communication.write': 'Registrar abertura do WhatsApp'
+};
+export const ownerPermissions = Object.keys(permissionLabels).filter(permission => !permission.startsWith('fiscal.'));
+export const fiscalPermissions = ['fiscal.read', 'fiscal.write', 'communication.write'];
+const sessionTime = 8 * 60 * 60 * 1000;
+const inviteTime = 24 * 60 * 60 * 1000;
+const digest = value => createHash('sha256').update(value).digest('hex');
+const token = () => randomBytes(32).toString('hex');
+const tokenPattern = /^[a-f0-9]{64}$/;
+const dummy = scryptSync('dummy', '00000000000000000000000000000000', 64);
+
+export const has = (user, permission) => user?.permissions.includes(permission);
+export function allow(user, permission) {
+  check(user, 'Entre na sua conta para continuar.', undefined, 401);
+  check(!permission || has(user, permission), 'Acesso negado.', undefined, 403);
+}
+export function verifyPassword(value, password) {
+  const [salt, key] = password?.split(':') ?? [];
+  return timingSafeEqual(scryptSync(value, salt ?? '00000000000000000000000000000000', 64), key ? Buffer.from(key, 'hex') : dummy)
+    && Boolean(key);
+}
+function passwordHash(password) {
+  check(typeof password === 'string' && password.length >= 12 && password.length <= 128 && password.trim().length > 0,
+    'Crie uma senha com 12 a 128 caracteres.', 'password');
+  const salt = randomBytes(16).toString('hex');
+  return salt + ':' + scryptSync(password, salt, 64).toString('hex');
+}
+function passwordInput(value) {
+  check(typeof value === 'string' && value.length <= 128, 'Informe a senha.', 'password');
+  return value;
+}
+
+async function limit(db, scope, maximum = 8) {
+  const time = Date.now();
+  (await db.prepare('DELETE FROM attempts WHERE expires <= ?').run(time));
+  (await db.prepare(`INSERT INTO attempts VALUES (?, 1, ?) ON CONFLICT(scope) DO UPDATE SET count=attempts.count+1`).run(scope, time + 900_000));
+  const { count } = (await db.prepare('SELECT count FROM attempts WHERE scope=?').get(scope));
+  check(count <= maximum, 'Muitas tentativas. Aguarde 15 minutos.', undefined, 429);
+}
+const clearLimit = async (db, scope) => (await db.prepare('DELETE FROM attempts WHERE scope=?').run(scope));
+export async function currentUser(db, cookie) {
+  const raw = cookie?.match(/(?:^|;\s*)wr_session=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if (!raw) return null;
+  const value = (await db.prepare(`SELECT u.id, u.username, u.name, u.permissions, u.owner, s.token, s.cashUntil
+    FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>? AND u.active=1`).get(digest(raw), Date.now()));
+  return value ? { ...value, cloud: Boolean(db.cloud), permissions: JSON.parse(value.permissions) } : null;
+}
+export const publicUser = user => user && ({
+  id: user.id, username: user.username, name: user.name, permissions: user.permissions, owner: Boolean(user.owner), cloud: Boolean(user.cloud),
+  cashUntil: user.cashUntil > Date.now() ? user.cashUntil : 0
+});
+function cookie(raw, age, secure) {
+  return `wr_session=${raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`;
+}
+async function startSession(db, userId, secure) {
+  const raw = token();
+  (await db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now()));
+  (await db.prepare('INSERT INTO sessions(token,userId,expires) VALUES (?,?,?)').run(digest(raw), userId, Date.now() + sessionTime));
+  return cookie(raw, sessionTime / 1000, secure);
+}
+export async function login(db, body, ip, secure) {
+  const username = usernameOf(body.username);
+  const pass = passwordInput(body.password);
+  (await limit(db, 'login-ip:' + ip, 60));
+  const account = 'login-user:' + username;
+  (await limit(db, account));
+  const columns = db.cloud ? 'id,active,email,authId' : 'id,active,password';
+  const user = await db.prepare(`SELECT ${columns} FROM users WHERE username=?`).get(username);
+  if (db.cloud) {
+    check(user?.active && user.email && user.authId, 'Usuário ou senha inválidos.', 'password', 401);
+    const client = await verifyCloudPassword(db.cloud, user, pass, 'password', {
+      message: 'Usuário ou senha inválidos.', status: 401
+    });
+    await client.auth.signOut({ scope: 'local' }).catch(() => {});
+  } else {
+    check(verifyPassword(pass, user?.password) && user?.active, 'Usuário ou senha inválidos.', 'password', 401);
+  }
+  (await clearLimit(db, account));
+  return (await startSession(db, user.id, secure));
+}
+export async function loginSupabase(db, body, ip, secure) {
+  check(db.cloud, 'O login online não está configurado.', undefined, 503);
+  const accessToken = str(body.accessToken, 'accessToken', { required: true, max: 8192 });
+  await limit(db, 'supabase-ip:' + ip, 60);
+  const result = await db.cloud.authClient().auth.getUser(accessToken);
+  check(!result.error && result.data.user?.id, 'Sessão do Supabase inválida.', undefined, 401);
+  const user = await db.prepare('SELECT id,active FROM users WHERE authId=?').get(result.data.user.id);
+  check(user?.active, 'Esta conta não foi autorizada para a WR.', undefined, 403);
+  return startSession(db, user.id, secure);
+}
+export async function logout(db, user, secure) {
+  if (user) (await db.prepare('DELETE FROM sessions WHERE token=?').run(user.token));
+  return cookie('', 0, secure);
+}
+export async function unlock(db, user, body, duration) {
+  allow(user, 'cash.read');
+  const scope = 'cash:' + user.id;
+  (await limit(db, scope));
+  const row = await db.prepare(db.cloud ? 'SELECT email,authId FROM users WHERE id=?' : 'SELECT password FROM users WHERE id=?').get(user.id);
+  const password = passwordInput(body.password);
+  if (db.cloud) await verifyCloudPassword(db.cloud, row, password, 'password');
+  else check(verifyPassword(password, row.password), 'Senha incorreta.', 'password', 403);
+  (await clearLimit(db, scope));
+  const cashUntil = Date.now() + duration;
+  (await withTransaction(db, async () => {
+    (await db.prepare('UPDATE sessions SET cashUntil=? WHERE token=?').run(cashUntil, user.token));
+    (await audit(db, user.id, 'cash.unlock', user.id));
+  }));
+  return { cashUntil };
+}
+export async function changePassword(db, user, body, secure) {
+  allow(user);
+  const scope = 'password:' + user.id;
+  (await limit(db, scope));
+  const row = await db.prepare(db.cloud ? 'SELECT email,authId FROM users WHERE id=?' : 'SELECT password FROM users WHERE id=?').get(user.id);
+  const current = passwordInput(body.current);
+  check(body.password !== current, 'Escolha uma senha diferente da atual.', 'password');
+  const hash = passwordHash(body.password);
+  if (db.cloud) {
+    const client = await verifyCloudPassword(db.cloud, row, current, 'current');
+    const result = await client.auth.updateUser({ password: body.password });
+    check(!result.error, 'O Supabase não aceitou a nova senha.', 'password');
+    await client.auth.signOut({ scope: 'global' });
+  } else check(verifyPassword(current, row.password), 'Senha atual incorreta.', 'current', 403);
+  (await clearLimit(db, scope));
+  return (await withTransaction(db, async () => {
+    (await setPassword(db, user.id, db.cloud ? null : hash));
+    (await audit(db, user.id, 'users.password', user.id));
+    return (await startSession(db, user.id, secure));
+  }));
+}
+async function setPassword(db, userId, hash) {
+  (await db.prepare('UPDATE users SET password=?,version=version+1 WHERE id=?').run(hash, userId));
+  (await db.prepare('DELETE FROM invitations WHERE userId=?').run(userId));
+  (await db.prepare('DELETE FROM sessions WHERE userId=?').run(userId));
+}
+export async function acceptInvite(db, body, ip, secure) {
+  check(!db.cloud, 'Use a conta de e-mail criada no Supabase.', undefined, 403);
+  const raw = body.token;
+  check(typeof raw === 'string' && tokenPattern.test(raw), 'Convite inválido ou expirado.', 'token', 401);
+  (await limit(db, 'invite:' + ip, 20));
+  const lookup = async () => (await db.prepare(`SELECT i.userId FROM invitations i JOIN users u ON u.id=i.userId
+    WHERE i.token=? AND i.expires>? AND u.active=1`).get(digest(raw), Date.now()));
+  check((await lookup()), 'Convite inválido ou expirado.', 'token', 401);
+  const hash = passwordHash(body.password);
+  return (await withTransaction(db, async () => {
+    const row = (await lookup());
+    check(row, 'Convite inválido ou expirado.', 'token', 401);
+    (await setPassword(db, row.userId, hash));
+    (await audit(db, row.userId, 'users.set-password', row.userId));
+    return (await startSession(db, row.userId, secure));
+  }));
+}
+export async function invite(db, userId, actor) {
+  check(!db.cloud, 'Provisione a conta por e-mail no Supabase.', undefined, 403);
+  const user = found((await db.prepare('SELECT active FROM users WHERE id=?').get(userId)));
+  check(user.active, 'Reative o usuário antes de gerar o convite.', undefined, 409);
+  const raw = token();
+  (await db.prepare('DELETE FROM invitations WHERE userId=?').run(userId));
+  (await db.prepare('DELETE FROM sessions WHERE userId=?').run(userId));
+  (await db.prepare('UPDATE users SET password=NULL,version=version+1 WHERE id=?').run(userId));
+  (await db.prepare('INSERT INTO invitations VALUES (?,?,?)').run(digest(raw), userId, Date.now() + inviteTime));
+  (await audit(db, actor, 'users.invite', userId));
+  return raw;
+}
+function usernameOf(value) {
+  const username = str(value, 'username', { required: true, max: 40 }).toLowerCase();
+  check(/^[a-z0-9][a-z0-9._-]{1,39}$/.test(username), 'Use letras sem acentos, números, ponto, hífen ou sublinhado.', 'username');
+  return username;
+}
+function permissionsOf(values) {
+  check(Array.isArray(values) && values.length <= Object.keys(permissionLabels).length, 'Selecione permissões válidas.', 'permissions');
+  return [...new Set(values.map(value => pick(value, Object.keys(permissionLabels), 'permissions')))].sort();
+}
+export async function usersList(db, user, query) {
+  allow(user, 'users.read');
+  const { limit, offset } = page(query);
+  const term = search(query);
+  const rows = (await db.prepare(`SELECT id,name,username,active,permissions,owner,createdAt,version FROM users
+    WHERE name LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\' ORDER BY username LIMIT ? OFFSET ?`).all(term, term, limit + 1, offset));
+  return { rows: rows.slice(0, limit).map(row => ({ ...row, permissions: JSON.parse(row.permissions) })), more: rows.length > limit };
+}
+export async function writeUser(db, user, body, userId) {
+  allow(user, 'users.write');
+  const username = usernameOf(body.username);
+  const name = str(body.name, 'name', { required: true, max: 120 });
+  const permissions = permissionsOf(body.permissions);
+  check(canManage(user, permissions), 'Somente a conta gestora pode conceder essas permissões.', 'permissions', 403);
+  return (await withTransaction(db, async () => {
+    if (!userId) {
+      const result = (await db.prepare('INSERT INTO users(username,name,permissions,createdAt) VALUES (?,?,?,?)').run(username, name, JSON.stringify(permissions), now()));
+      const created = Number(result.lastInsertRowid);
+      return { id: created, token: (await invite(db, created, user.id)) };
+    }
+    const stored = found((await db.prepare('SELECT * FROM users WHERE id=?').get(userId)));
+    version(stored, body.version);
+    const active = pick(body.active, [true, false], 'active');
+    check(!stored.owner || (user.owner && active && ['users.read', 'users.write'].every(permission => permissions.includes(permission))),
+      'A conta gestora deve permanecer ativa e com acesso administrativo.', undefined, 403);
+    check(canManage(user, JSON.parse(stored.permissions)), 'Somente a conta gestora pode editar esta conta.', undefined, 403);
+    const changed = username !== stored.username || Number(active) !== stored.active ||
+      JSON.stringify(permissions) !== JSON.stringify(JSON.parse(stored.permissions).sort());
+    (await db.prepare('UPDATE users SET username=?, name=?, permissions=?, active=?, version=version+1 WHERE id=?')
+      .run(username, name, JSON.stringify(permissions), Number(active), userId));
+    if (changed) {
+      (await db.prepare('DELETE FROM invitations WHERE userId=?').run(userId));
+      (await db.prepare('DELETE FROM sessions WHERE userId=?').run(userId));
+    }
+    (await audit(db, user.id, 'users.update', userId));
+    return { id: userId };
+  }));
+}
+function canManage(actor, permissions) {
+  return actor.owner || permissions.every(permission => !permission.startsWith('users.') && has(actor, permission));
+}
+export async function resetUser(db, user, userId) {
+  allow(user, 'users.write');
+  check(userId !== user.id, 'Use Minha senha para trocar a senha da sua conta.', undefined, 403);
+  return (await withTransaction(db, async () => {
+    const stored = found((await db.prepare('SELECT permissions FROM users WHERE id=?').get(id(userId, 'id'))));
+    check(canManage(user, JSON.parse(stored.permissions)), 'Somente a conta gestora pode redefinir esta conta.', undefined, 403);
+    return { token: (await invite(db, userId, user.id)) };
+  }));
+}

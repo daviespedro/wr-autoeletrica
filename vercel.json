@@ -1,0 +1,9 @@
+{
+  "framework": "vite",
+  "crons": [
+    { "path": "/api/keep-alive", "schedule": "0 11 * * *" }
+  ],
+  "rewrites": [
+    { "source": "/((?!api(?:/|$)|assets/|favicon.png).*)", "destination": "/index.html" }
+  ]
+}

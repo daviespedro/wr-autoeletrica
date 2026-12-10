@@ -1,0 +1,161 @@
+import { BackupDownload } from '../components/BackupDownload';
+import { useState } from 'react';
+import { api, can, useQuery } from '../lib/api';
+import type { Company, Fiscal, Attachment, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
+import { currency, documentLabel, phoneLabel } from '../lib/format';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, useAction, useList } from '../components/ui';
+
+export const catalogs = {
+  clients: { title: 'Clientes', path: '/clientes', singular: 'cliente' },
+  suppliers: { title: 'Fornecedores', path: '/fornecedores', singular: 'fornecedor' },
+  parts: { title: 'Peças', path: '/pecas', singular: 'peça' }
+};
+type CatalogKind = keyof typeof catalogs;
+type CatalogRecord = Person | Part;
+
+export function Catalog({ kind, user }: { kind: CatalogKind; user: SessionUser }) {
+  const { title, path, singular } = catalogs[kind];
+  const writable = can(user, kind + '.write');
+  const list = useList();
+  const result = useQuery<Page<CatalogRecord>>(kind + '?' + list.query);
+  return <>
+    <Heading title={title}/>
+    <div className="stack">
+      <div className="toolbar">{writable && <Add to={path + '/novo'}>Cadastrar {singular}</Add>}</div>
+      <section className="panel stack">
+        <SearchBar onSubmit={list.apply} placeholder="Nome, código ou documento">
+          <Field name="archived" label="Situação" options={[option('0', 'Ativos'), option('1', 'Arquivados')]}/>
+        </SearchBar>
+        <Load {...result} retry={result.reload}>
+          {!result.data?.rows.length ? <Empty/> : <div className="rows">{result.data.rows.map(row => <div className="record" key={row.id}>
+            <div><strong>{row.name}</strong><p>{'price' in row ? row.code + ' · ' + currency(row.price) : [documentLabel(row.taxId), phoneLabel(row.phone)].filter(Boolean).join(' · ')}</p></div>
+            <Link className="secondary" to={path + '/' + row.id}>Ver {singular}</Link>
+          </div>)}</div>}
+          <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
+        </Load>
+      </section>
+    </div>
+  </>;
+}
+
+export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind; id?: number; user: SessionUser; navigate: (to: string) => void }) {
+  const result = useQuery<CatalogRecord>(id ? kind + '/' + id : null);
+  const { path, singular } = catalogs[kind];
+  const title = id ? result.data?.name ?? 'Cadastro' : 'Cadastrar ' + singular;
+  return <>
+    <Heading title={title}/>
+    <div className="stack">
+      <div><Link className="secondary" to={path}>Voltar para {catalogs[kind].title.toLowerCase()}</Link></div>
+      <Load {...result} retry={result.reload}>
+        {(!id || result.data) && <CatalogForm key={result.data?.version} kind={kind} user={user} row={result.data} onSaved={record => {
+          if (!id) navigate(path + '/' + record.id);
+          else result.reload();
+        }}/>}
+        {kind === 'clients' && id && result.data && <History client={result.data as Person} user={user}/>}
+      </Load>
+    </div>
+  </>;
+}
+function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: SessionUser; row?: CatalogRecord; onSaved: (record: CatalogRecord) => void }) {
+  const action = useAction();
+  const person = row && 'personType' in row ? row : undefined;
+  const piece = row && 'price' in row ? row : undefined;
+  const [type, setType] = useState(person?.personType ?? 'PF');
+  const writable = can(user, kind + '.write');
+  const readOnly = !writable || Boolean(row?.archived);
+  return <section className="panel stack">
+    <div className="toolbar">
+      <h2>{row?.archived ? 'Cadastro arquivado' : 'Dados cadastrais'}</h2>
+      {row && writable && <button className="secondary" disabled={action.pending} onClick={() => {
+        if (!row.archived && !window.confirm('Arquivar este cadastro? O histórico continuará disponível.')) return;
+        void action.run(async () => onSaved(await api<CatalogRecord>(kind + '/' + row.id + '/archive', 'POST', { version: row.version, archived: !row.archived })));
+      }}>{row.archived ? 'Reativar' : 'Arquivar'}</button>}
+    </div>
+    <form className="stack" onSubmit={event => action.submit(event, async data => {
+      const values = Object.fromEntries(data);
+      const body = kind === 'parts' ? { ...values, price: moneyValue(data.get('price'), 'price'), cost: moneyValue(data.get('cost'), 'cost', true) } : values;
+      onSaved(await api<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version }));
+    })}>
+      <fieldset disabled={readOnly || action.pending} className="form-grid">
+        <Field name="name" label="Nome ou razão social" defaultValue={row?.name} error={action.error} required/>
+        {kind === 'parts' ? <>
+          <Field name="code" label="Código" defaultValue={piece?.code} error={action.error} required/>
+          <Money name="price" label="Preço de venda" value={piece?.price} error={action.error} required/>
+          <Money name="cost" label="Custo" value={piece?.cost} error={action.error}/>
+          {row?.archived || !writable ? <Field label="Fornecedor" value={piece?.supplierId ? '#' + piece.supplierId : 'Sem vínculo'} readOnly/> :
+            <Picker type="suppliers" name="supplierId" label="Fornecedor" error={action.error} selected={piece?.supplierId ? { id: piece.supplierId, name: 'Fornecedor #' + piece.supplierId } : null}/>}
+          <Field name="description" label="Descrição" defaultValue={piece?.description} error={action.error} multiline/>
+        </> : <>
+          <Field name="personType" label="Tipo de pessoa" defaultValue={type} options={[option('PF','Pessoa física'),option('PJ','Pessoa jurídica')]} onChange={event => setType(event.target.value)} error={action.error}/>
+          <Field name="taxId" label={type === 'PF' ? 'CPF' : 'CNPJ'} defaultValue={documentLabel(person?.taxId)} error={action.error} maxLength={24}/>
+          <Field name="phone" label="Telefone principal" defaultValue={phoneLabel(person?.phone ?? '')} error={action.error} type="tel"/>
+          <Field name="otherPhone" label="Telefone alternativo" defaultValue={phoneLabel(person?.otherPhone ?? '')} error={action.error} type="tel"/>
+          <Field name="email" label="E-mail" defaultValue={person?.email} error={action.error} type="email"/>
+          <Field name="address" label="Endereço" defaultValue={person?.address} error={action.error} maxLength={500}/>
+          <Field name="notes" label="Observações" defaultValue={person?.notes} error={action.error} multiline/>
+        </>}
+      </fieldset>
+      <FormStatus action={action}/>
+      {!readOnly && <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar cadastro'}</button></div>}
+    </form>
+  </section>;
+}
+
+function History({ client, user }: { client: Person; user: SessionUser }) {
+  const [page, setPage] = useState(1);
+  const result = useQuery<{ services: Service[]; notes: Fiscal[]; documents: Attachment[]; receipts: Receipt[]; events: { id: number; event: string; createdAt: string }[]; more: boolean }>(`clients/${client.id}/history?page=${page}`);
+  const communication = can(user, 'communication.write');
+  return <section className="panel stack">
+    <div className="toolbar">
+      <h2>Histórico do cliente</h2>
+      {communication && (client.phone || client.otherPhone) && <Whatsapp client={client.id} event="contato" onOpen={result.reload}/>}
+    </div>
+    <Load {...result} retry={result.reload}>
+      {can(user, 'services.read') && <div className="rows"><h3>Serviços</h3>{result.data?.services.length ? result.data.services.map(row => <div className="record" key={row.id}>
+        <div><strong>{row.description || 'Serviço #' + row.id}</strong><p>{showDate(row.date)} · {currency(row.total)} · {row.status}</p></div><Link className="secondary" to={'/servicos/' + row.id}>Ver serviço e peças</Link>
+      </div>) : <Empty>Nenhum serviço neste histórico.</Empty>}</div>}
+      {can(user, 'services.read') &&
+        <div className="rows"><h3>Recibos</h3>{result.data?.receipts.length ? result.data.receipts.map(row => <div className="record" key={row.id}>
+          <div><strong>Recibo #{row.id}</strong><p>{showDate(row.date)} · {row.status} · {currency(row.amount)}</p></div>
+          <Link className="secondary" to={'/recibos/' + row.id}>Ver recibo</Link>
+        </div>) : <Empty/>}</div>}
+      {can(user, 'fiscal.read') && <>
+        <div className="rows"><h3>Notas fiscais</h3>{result.data?.notes.length ? result.data.notes.map(row => <div className="record" key={row.id}>
+          <div><strong>{row.type} {row.number}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
+        </div>) : <Empty>Nenhuma nota neste histórico.</Empty>}</div>
+        <div className="rows"><h3>Documentos</h3>{result.data?.documents.length ? result.data.documents.map(row => <div className="record" key={row.id}>
+          <div><strong>{row.filename}</strong><p>{row.category} · {showTime(row.createdAt)}</p></div><a href={`/api/documents/${row.id}/download`} className="secondary">Baixar original</a>
+        </div>) : <Empty>Nenhum arquivo neste histórico.</Empty>}</div>
+      </>}
+      {communication && <div className="rows"><h3>Comunicação</h3>{result.data?.events.length ? result.data.events.map(row =>
+        <div className="record" key={row.id}>Abertura manual · {row.event}<span className="muted">{showTime(row.createdAt)}</span></div>) : <Empty>Nenhuma abertura registrada.</Empty>}</div>}
+      <Pager page={page} setPage={setPage} more={result.data?.more}/>
+    </Load>
+  </section>;
+}
+
+export function CompanyPage({ user, onSave }: { user: SessionUser; onSave: () => void }) {
+  const result = useQuery<Company>('company');
+  const action = useAction();
+  const writable = can(user, 'company.write');
+  return <><Heading title="Empresa"/><div className="stack"><section className="panel">
+    <Load {...result} retry={result.reload}>{result.data && <form className="stack" key={result.data.version} onSubmit={event => action.submit(event, async data => {
+      await api('company', 'PUT', { ...Object.fromEntries(data), version: result.data?.version });
+      onSave(); result.reload();
+    })}>
+      <fieldset className="form-grid" disabled={!writable || action.pending}>
+        <Field label="Nome da empresa" name="name" required defaultValue={result.data.name} error={action.error}/>
+        <Field label="CNPJ" name="taxId" required defaultValue={documentLabel(result.data.taxId)} error={action.error}/>
+        <Field label="Endereço" name="address" defaultValue={result.data.address} error={action.error}/>
+        <Field label="Telefone" name="phone" defaultValue={phoneLabel(result.data.phone)} error={action.error} type="tel"/>
+        <Field label="E-mail" name="email" defaultValue={result.data.email} error={action.error} type="email"/>
+      </fieldset>
+      <FormStatus action={action}/>{writable && <div><button className="primary" disabled={action.pending}>Salvar empresa</button></div>}
+    </form>}</Load>
+  </section>
+  {user.owner && <section className="panel stack">
+    <h2>Dados e backup</h2><p className="muted">O arquivo inclui registros e anexos. Guarde a cópia em local privado.</p>
+    <BackupDownload user={user}/>
+  </section>}
+  </div></>;
+}
