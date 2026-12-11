@@ -126,14 +126,28 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     const restricted = await fiscal('quotes/'+created.id);
     assert.equal(Object.hasOwn(restricted,'items'),false);
     const original = Buffer.from('<nota><descricao>' + 'amostra '.repeat(200) + '</descricao></nota>');
-    await fiscal('quotes/'+created.id+'/documents','POST',{files:[{name:'nota.xml',category:'Nota fiscal',encoding:'gzip',data:gzipSync(original).toString('base64')}]});
-    assert.equal(objects.size,1);
-    assert.ok([...objects.values()][0].length < original.length);
+    const originalPdf = Buffer.from('%PDF-1.4\n' + '% documento de teste\n'.repeat(1500) + '%%EOF\n');
+    const smallXml = Buffer.from('<n/>');
+    await fiscal('quotes/'+created.id+'/documents','POST',{files:[
+      {name:'nota.xml',category:'Nota fiscal',encoding:'gzip',data:gzipSync(original).toString('base64')},
+      {name:'nota.pdf',category:'Nota fiscal',data:originalPdf.toString('base64')},
+      {name:'curto.xml',category:'Nota fiscal',data:smallXml.toString('base64')}
+    ]});
+    assert.equal(objects.size,3);
+    const stored = await db.prepare('SELECT filename,encoding,storageBytes FROM documents ORDER BY id').all();
+    assert.equal(stored[0].encoding,'gzip');
+    assert.ok(stored[0].storageBytes < original.length);
+    assert.equal(stored[1].encoding,'gzip');
+    assert.ok(stored[1].storageBytes < originalPdf.length);
+    assert.equal(stored[2].encoding,'identity');
+    assert.equal(stored[2].storageBytes,smallXml.length);
     const withFile = await fiscal('quotes/'+created.id);
     const attachment = withFile.attachments[0];
     assert.equal((await call('documents/'+attachment.id+'/download','GET',null,manager.cookie)).status,403);
     const recovered = await fiscal('documents/'+attachment.id+'/download');
     assert.deepEqual(recovered,original);
+    assert.deepEqual(await fiscal('documents/'+withFile.attachments[1].id+'/download'),originalPdf);
+    assert.deepEqual(await fiscal('documents/'+withFile.attachments[2].id+'/download'),smallXml);
     const backup = await staff('cash/backup','POST',{});
     assert.equal(backup.records.documents[0].contents,original.toString('base64'));
     assert.equal(backup.records.users[0].password,null);
@@ -162,8 +176,8 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal(sqlite.prepare('SELECT valor_total FROM orcamentos').get().valor_total,5250);
     assert.equal(sqlite.prepare('SELECT desconto_percentual FROM orcamentos').get().desconto_percentual,null);
 
-    await fiscal('quotes/'+created.id+'/documents/'+attachment.id,'DELETE',{});
-    assert.equal(objects.size,1);
+    for (const file of withFile.attachments) await fiscal('quotes/'+created.id+'/documents/'+file.id,'DELETE',{});
+    assert.equal(objects.size,3);
     assert.deepEqual((await fiscal('quotes/'+created.id)).attachments,[]);
   } finally {
     sqlite.close();

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { gunzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzipSync, gzip } from 'node:zlib';
 import { bucketName } from './supabase.mjs';
 import { today } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { check } from './validation.mjs';
 
 const DEFAULT_LIMIT = 900_000_000;
+const compress = promisify(gzip);
 export function decodeAttachment(bytes, encoding, max) {
   return encoding === 'gzip' ? gunzipSync(bytes, { maxOutputLength: max }) : bytes;
 }
@@ -28,18 +30,22 @@ export async function withUploads(db, work) {
 }
 
 export async function storeDocument(db, item, group, staged) {
+  const compressed = await compress(item.contents, { level: 9 });
+  const smaller = item.encoding === 'gzip' && item.packed.length < compressed.length ? item.packed : compressed;
+  const packed = smaller.length < item.contents.length ? smaller : item.contents;
+  const encoding = packed === item.contents ? 'identity' : 'gzip';
   const cap = Number(process.env.WR_STORAGE_LIMIT_BYTES ?? DEFAULT_LIMIT);
   check(Number.isSafeInteger(cap) && cap > 0, 'Limite de arquivos inválido no servidor.', 'files', 503);
   const { total } = await db.prepare('SELECT coalesce(sum(storageBytes), 0) AS total FROM documents WHERE storagePath IS NOT NULL').get();
-  check(total + item.packed.length <= cap, 'Limite de arquivos da oficina atingido.', 'files', 409);
+  check(total + packed.length <= cap, 'Limite de arquivos da oficina atingido.', 'files', 409);
   const safeName = item.filename.normalize('NFKD').replace(/[^\w.-]+/g, '-').slice(-110);
-  const path = group + '/' + randomUUID() + '-' + safeName + (item.encoding === 'gzip' ? '.gz' : '');
+  const path = group + '/' + randomUUID() + '-' + safeName + (encoding === 'gzip' ? '.gz' : '');
   staged.push(path);
-  const result = await db.cloud.admin.storage.from(bucketName).upload(path, item.packed, {
-    upsert: false, contentType: item.encoding === 'gzip' ? 'application/gzip' : item.mime
+  const result = await db.cloud.admin.storage.from(bucketName).upload(path, packed, {
+    upsert: false, contentType: encoding === 'gzip' ? 'application/gzip' : item.mime
   });
   check(!result.error, 'O armazenamento online não aceitou o anexo. Tente novamente.', 'files', 502);
-  return path;
+  return { path, encoding, storageBytes: packed.length };
 }
 
 export async function documentBytes(db, row) {

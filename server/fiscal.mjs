@@ -97,9 +97,9 @@ export async function insertFile(db, item, clientId, serviceId, fiscalId, user, 
   const base = [...values, user.id, now(), quoteId];
   let result;
   if (db.cloud) {
-    const path = await storeDocument(db, item, quoteId || (fiscalId ? 'nota-' + fiscalId : 'cliente-' + clientId), staged);
+    const stored = await storeDocument(db, item, quoteId || (fiscalId ? 'nota-' + fiscalId : 'cliente-' + clientId), staged);
     result = await db.prepare(`INSERT INTO documents(${columnList},storagePath,encoding,storageBytes)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(...base, null, path, item.encoding, item.packed.length);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(...base, null, stored.path, stored.encoding, stored.storageBytes);
   } else {
     result = await db.prepare(`INSERT INTO documents(${columnList}) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(...base, item.contents);
   }

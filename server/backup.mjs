@@ -1,7 +1,6 @@
 import { now, audit } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { documentBytes, storeDocument, withUploads } from './document-storage.mjs';
-import { gzipSync } from 'node:zlib';
 
 const tables = ['company', 'users', 'clients', 'suppliers', 'parts', 'services', 'service_items', 'fiscal',
   'veiculos', 'orcamentos', 'orcamento_itens', 'documents', 'cash_opening', 'cash_entries', 'communication', 'receipts', 'audit'];
@@ -97,12 +96,9 @@ export async function importBackup(db, data) {
           const bytes = Buffer.from(raw, 'base64');
           if (bytes.toString('base64') !== raw || bytes.length !== row.size) throw new Error('Anexo inválido no backup JSON.');
           if (db.cloud) {
-            const zipped = gzipSync(bytes);
-            const encoding = zipped.length < bytes.length ? 'gzip' : 'identity';
-            const packed = encoding === 'gzip' ? zipped : bytes;
-            const path = await storeDocument(db, { filename: row.filename, mime: row.mime, encoding, packed },
+            const stored = await storeDocument(db, { filename: row.filename, mime: row.mime, contents: bytes },
               row.orcamento_id || 'migrado', staged);
-            storage = { contents: null, storagepath: path, storagebytes: packed.length, encoding };
+            storage = { contents: null, storagepath: stored.path, storagebytes: stored.storageBytes, encoding: stored.encoding };
           } else {
             storage = { contents: bytes, storagepath: null, storagebytes: null, encoding: 'identity' };
           }
