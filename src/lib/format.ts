@@ -21,3 +21,8 @@ export function documentLabel(value?: string | null) {
     ? value.replace(/^(...)(...)(...)(..)$/, '$1.$2.$3-$4')
     : value.replace(/^(..)(...)(...)(....)(..)$/, '$1.$2.$3/$4-$5');
 }
+
+export function fiscalTitle(note: { id: number; type: string; number: string; status: string }) {
+  if (note.number) return note.type + ' ' + note.number;
+  return (note.status === 'rascunho' ? 'Rascunho #' : 'Nota fiscal #') + note.id;
+}

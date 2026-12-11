@@ -1,9 +1,9 @@
 import { fileTypes, serializeAttachment } from '../lib/attachments';
 import { useState } from 'react';
 import { Download } from 'lucide-react';
-import { api, can, useQuery } from '../lib/api';
+import { ApiError, api, can, useQuery } from '../lib/api';
 import type { Attachment, Fiscal, Page, SessionUser } from '../lib/api';
-import { currency } from '../lib/format';
+import { currency, fiscalTitle } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 const categories = ['Nota fiscal', 'Boleto', 'Outro'];
@@ -14,17 +14,17 @@ export function FiscalList({ mode, user }: { mode: 'fiscal' | 'documents'; user:
   return <><Heading title={fiscal ? 'Notas fiscais' : 'Documentos'}/><div className="stack">
     <div className="actions">
       <Link className="secondary" to={fiscal ? '/documentos' : '/fiscal'}>{fiscal ? 'Ver documentos' : 'Ver notas fiscais'}</Link>
-      {can(user, 'fiscal.write') && <Add to={fiscal ? '/fiscal/novo' : '/documentos/novo'}>{fiscal ? 'Registrar nota externa' : 'Arquivar documento'}</Add>}
+      {can(user, 'fiscal.write') && <Add to={fiscal ? '/fiscal/novo' : '/documentos/novo'}>{fiscal ? 'Anexar nota fiscal' : 'Arquivar documento'}</Add>}
     </div>
     <section className="panel stack">
-      <SearchBar onSubmit={list.apply} placeholder={fiscal ? 'Cliente, número ou chave' : 'Cliente ou arquivo'} dates>
+      <SearchBar onSubmit={list.apply} placeholder={fiscal ? 'Cliente, arquivo, número ou chave' : 'Cliente ou arquivo'} dates>
         {fiscal && <Field name="status" label="Estado" options={[option('registrada','Registradas'),option('rascunho','Rascunhos')]}/>}
         <Field name="archived" label="Exibição" options={[option('0','Ativos'),option('1','Arquivados')]}/>
       </SearchBar>
       <Load {...result} retry={result.reload}>
         {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => 'number' in row ?
           <div className="record" key={row.id}>
-            <div><strong>{row.type} {row.number || '· Rascunho #' + row.id}</strong><p>{row.clientName} · Emissão {showDate(row.date)} · Cadastro {showTime(row.createdAt)}</p></div>
+            <div><strong>{fiscalTitle(row)}</strong><p>{row.clientName}{row.number && ' · Emissão ' + showDate(row.date)} · Cadastro {showTime(row.createdAt)}</p></div>
             <div className="actions"><Link className="secondary" to={'/fiscal/' + row.id}>{row.status === 'rascunho' ? 'Abrir rascunho' : 'Ver nota'}</Link><FiscalClientLink id={row.clientId}/></div>
           </div> :
           <div className="record" key={row.id}>
@@ -49,7 +49,7 @@ export function FiscalClient({ id }: { id: number }) {
       <div><Link className="secondary" to="/fiscal">Voltar para notas</Link></div>
       <section className="panel stack"><h2>Notas fiscais</h2><Load {...notes} retry={notes.reload}>
         {!notes.data?.rows.length ? <Empty/> : notes.data.rows.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.type} {row.number}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
+          <div><strong>{fiscalTitle(row)}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
         </div>)}
       </Load></section>
       <section className="panel stack"><h2>Documentos</h2><Load {...files} retry={files.reload}>
@@ -68,6 +68,13 @@ export function FiscalClient({ id }: { id: number }) {
 }
 export function FiscalPage({ id, user, mode, editing, navigate }: { id?: number; user: SessionUser; mode: 'fiscal' | 'documents'; editing?: boolean; navigate: (to: string, flash?: string) => void }) {
   const fiscal = mode === 'fiscal';
+  if (fiscal && !id && can(user,'fiscal.write')) return <>
+    <Heading title="Anexar nota fiscal"/>
+    <div className="stack">
+      <div><Link className="secondary" to="/fiscal">Voltar</Link></div>
+      <InvoiceAttachments onSaved={noteId => navigate('/fiscal/' + noteId, 'Nota fiscal anexada com sucesso.')}/>
+    </div>
+  </>;
   if (!fiscal && id) return <DocumentPage id={id} editing={editing} user={user} navigate={navigate}/>;
   return <FiscalEditor id={id} user={user} mode={mode} editing={editing} navigate={navigate}/>;
 }
@@ -76,17 +83,20 @@ function FiscalEditor({ id, user, mode, editing, navigate }: Parameters<typeof F
   const result = useQuery<Fiscal>(id && fiscal ? 'fiscal/' + id : null);
   const note = result.data;
   const writable = can(user, 'fiscal.write');
-  return <><Heading title={id ? editing ? 'Editar nota' : 'Nota fiscal' : fiscal ? 'Registrar nota externa' : 'Arquivar documento'}/><div className="stack">
+  const attachmentOnly = note?.status === 'registrada' && !note.number;
+  return <><Heading title={id ? editing ? attachmentOnly ? 'Adicionar arquivos à nota' : 'Editar nota' : 'Nota fiscal' : 'Arquivar documento'}/><div className="stack">
     <div className="actions"><Link className="secondary" to={editing && id ? '/fiscal/' + id : fiscal ? '/fiscal' : '/documentos'}>Voltar</Link>
-      {id && note && !editing && writable && !note.archived && <Link className="secondary" to={'/fiscal/' + id + '/editar'}>{note.status === 'rascunho' ? 'Editar rascunho' : 'Editar nota ou incluir anexos'}</Link>}
+      {id && note && !editing && writable && !note.archived && <Link className="secondary" to={'/fiscal/' + id + '/editar'}>{attachmentOnly ? 'Adicionar arquivos' : note.status === 'rascunho' ? 'Editar rascunho' : 'Editar nota ou incluir anexos'}</Link>}
       {note && <FiscalClientLink id={note.clientId}/>}
     </div>
     <Load {...result} retry={result.reload}>
-      {(!id || (editing && !note?.archived)) && writable ? <FiscalForm note={note} fiscal={fiscal} onSaved={saved => navigate(
+      {editing && attachmentOnly && note && writable && !note.archived ?
+        <InvoiceAttachments note={note} onSaved={noteId => navigate('/fiscal/' + noteId, 'Arquivos anexados com sucesso.')}/> :
+      (!id || (editing && !note?.archived)) && writable ? <FiscalForm note={note} fiscal={fiscal} onSaved={saved => navigate(
         fiscal ? '/fiscal/' + saved?.id : '/documentos', fiscal ? saved?.status === 'rascunho' ? 'Rascunho salvo.' : 'Nota e anexos salvos.' : 'Documentos salvos.'
       )}/> : note && <section className="panel stack">
-        <div className="toolbar"><h2>{note.type} {note.number || '· Rascunho #' + note.id}</h2>{note.amount != null && <strong>{currency(note.amount)}</strong>}</div>
-        <p>{note.clientName} · Emissão {showDate(note.date)} · Cadastro {showTime(note.createdAt)}</p>
+        <div className="toolbar"><h2>{fiscalTitle(note)}</h2>{note.amount != null && <strong>{currency(note.amount)}</strong>}</div>
+        <p>{note.clientName}{note.number && ' · Emissão ' + showDate(note.date)} · Cadastro {showTime(note.createdAt)}</p>
         {note.series && <p>Série {note.series}</p>}
         {note.fiscalKey && <p className="break-all">Chave {note.fiscalKey}</p>}
         {note.serviceId && <p>Serviço #{note.serviceId}</p>}
@@ -108,6 +118,30 @@ function FiscalEditor({ id, user, mode, editing, navigate }: Parameters<typeof F
 function DownloadFile({ file }: { file: Attachment }) {
   if (file.archived) return null;
   return <a className="secondary" href={`/api/documents/${file.id}/download`}><Download size={16}/>Baixar original</a>;
+}
+function InvoiceAttachments({ note, onSaved }: { note?: Fiscal; onSaved: (id: number) => void }) {
+  const action = useAction();
+  return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
+    const uploads = data.getAll('files').filter((file): file is File => file instanceof File && Boolean(file.name));
+    if (!uploads.length || uploads.length > 3) throw new ApiError('Selecione de um a três arquivos.', 422, 'files');
+    const files = await Promise.all(uploads.map(file => serializeAttachment(file,'Nota fiscal')));
+    if (note) {
+      await api('documents','POST',{ clientId:note.clientId, fiscalId:note.id, serviceId:note.serviceId, files });
+      onSaved(note.id);
+    } else {
+      const saved = await api<Fiscal>('fiscal','POST',{ clientId:data.get('clientId'), attachmentOnly:true, files });
+      onSaved(saved.id);
+    }
+  }, '')}>
+    <fieldset className="form-grid" disabled={action.pending}>
+      {note ? <Field label="Cliente" value={note.clientName} readOnly/> :
+        <Picker type="clients" name="clientId" label="Cliente" required error={action.error}/>}
+      <Field name="files" label="Arquivos da nota" type="file" accept={fileTypes} multiple required error={action.error}/>
+    </fieldset>
+    <p className="caption">Até três arquivos por vez. PDF até 2 MB, XML até 5 MB ou foto.</p>
+    <FormStatus action={action}/>
+    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Anexando…' : 'Anexar e salvar'}</button></div>
+  </form>;
 }
 function FiscalForm({ note, fiscal, onSaved }: { note?: Fiscal; fiscal: boolean; onSaved: (saved?: Fiscal) => void }) {
   const action = useAction();

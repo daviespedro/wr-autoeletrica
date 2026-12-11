@@ -11,6 +11,7 @@ import { Cash, CashClosingPage } from './pages/Cash';
 import { QuotePage, VehiclePage, WorkshopList } from './pages/Quotes';
 import { Receipts, ReceiptPage } from './pages/Receipts';
 import { ConnectionBanner } from './components/ConnectionBanner';
+import { fiscalTitle } from './lib/format';
 
 const menu = [
   { title: 'Painel', path: '/', icon: Gauge },
@@ -186,7 +187,7 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
     <div className="actions">
       {can(user,'services.write') && <Add to="/servicos/novo">Novo serviço</Add>}
       {can(user,'clients.write') && <Add to="/clientes/novo">Novo cliente</Add>}
-      {can(user,'fiscal.write') && <Add to="/fiscal/novo">Registrar nota externa</Add>}
+      {can(user,'fiscal.write') && <Add to="/fiscal/novo">Anexar nota fiscal</Add>}
     </div>
     <Load {...result} retry={result.reload}>
       {viewServices && <div className="cards">
@@ -200,7 +201,7 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
       </section>}
       {viewFiscal && <section className="panel stack"><div className="toolbar"><h2>Notas recentes</h2><Link className="secondary" to="/fiscal">Ver notas</Link></div>
         {!result.data?.notes.length ? <Empty>Nenhuma nota arquivada.</Empty> : result.data.notes.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.type} {row.number}</strong><p>{row.clientName} · {showDate(row.date)}</p></div>
+          <div><strong>{fiscalTitle(row)}</strong><p>{row.clientName} · {showDate(row.date)}</p></div>
           <Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
         </div>)}
       </section>}

@@ -111,7 +111,9 @@ export async function options(db, user, query) {
   const client = id(query.get('clientId'), 'clientId');
   if (type === 'services') return (await db.prepare(`SELECT s.id,s.clientId,s.date,s.description AS name FROM services s JOIN clients c ON c.id=s.clientId
     WHERE (? IS NULL OR s.clientId=?) AND s.status<>'cancelado' AND (s.description LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\' OR CAST(s.id AS TEXT) LIKE ? ESCAPE '\\') ORDER BY s.date DESC,s.id DESC LIMIT 60`).all(client, client, term, term, term));
-  if (type === 'fiscal') return (await db.prepare(`SELECT id,type || ' ' || number AS name FROM fiscal WHERE archived=0 AND status='registrada' AND clientId=? AND number LIKE ? ESCAPE '\\' ORDER BY date DESC LIMIT 60`).all(client, term));
+  if (type === 'fiscal') return (await db.prepare(`SELECT id,CASE WHEN number='' THEN 'Nota fiscal #' || CAST(id AS TEXT) ELSE type || ' ' || number END AS name
+    FROM fiscal WHERE archived=0 AND status='registrada' AND clientId=?
+    AND (number LIKE ? ESCAPE '\\' OR CAST(id AS TEXT) LIKE ? ESCAPE '\\') ORDER BY date DESC LIMIT 60`).all(client, term, term));
   if (type === 'documents') return (await db.prepare(`SELECT id,filename AS name FROM documents d WHERE archived=0 AND NOT EXISTS (SELECT 1 FROM fiscal f WHERE f.id=d.fiscalId AND f.status='rascunho') AND filename LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT 60`).all(term));
   const fields = type === 'parts' ? 'id,name,code,price' : 'id,name';
   const expression = type === 'parts' ? "name || ' ' || code" : 'name';

@@ -1,6 +1,6 @@
 import { SaxesParser } from 'saxes';
 import { allow } from './auth.mjs';
-import { audit, now } from './db.mjs';
+import { audit, now, today } from './db.mjs';
 import { decodeAttachment, documentBytes, storeDocument, withUploads } from './document-storage.mjs';
 import { withTransaction } from './persistence.mjs';
 import { activeEntity, period } from './workshop.mjs';
@@ -20,8 +20,9 @@ export async function lists(db, user, type, query) {
   const status = type === 'fiscal' ? pick(query.get('status') || 'registrada', ['registrada','rascunho'], 'status') : null;
   const rows = type === 'fiscal' ? (await db.prepare(`${fiscalSelect}
     WHERE f.archived=? AND f.status=? AND f.date BETWEEN ? AND ? AND (? IS NULL OR f.clientId=?)
-    AND (c.name LIKE ? ESCAPE '\\' OR f.number LIKE ? ESCAPE '\\' OR f.fiscalKey LIKE ? ESCAPE '\\')
-    ORDER BY f.date DESC,f.id DESC LIMIT ? OFFSET ?`).all(archived, status, ...period(query), clientId, clientId, term, term, term, limit + 1, offset)) :
+    AND (c.name LIKE ? ESCAPE '\\' OR f.number LIKE ? ESCAPE '\\' OR f.fiscalKey LIKE ? ESCAPE '\\'
+      OR EXISTS (SELECT 1 FROM documents d WHERE d.fiscalId=f.id AND d.archived=0 AND d.filename LIKE ? ESCAPE '\\'))
+    ORDER BY f.date DESC,f.id DESC LIMIT ? OFFSET ?`).all(archived, status, ...period(query), clientId, clientId, term, term, term, term, limit + 1, offset)) :
     (await db.prepare(`${documentSelect}
       WHERE d.archived=? AND NOT EXISTS (SELECT 1 FROM fiscal f WHERE f.id=d.fiscalId AND f.status='rascunho')
       AND local_date(d.createdAt) BETWEEN ? AND ? AND (? IS NULL OR d.clientId=?)
@@ -107,16 +108,18 @@ export async function insertFile(db, item, clientId, serviceId, fiscalId, user, 
 }
 export async function saveFiscal(db, user, body, target) {
   allow(user, 'fiscal.write');
+  const attachmentOnly = !target && body.attachmentOnly === true;
   const clientId = id(body.clientId, 'clientId', true);
   const serviceId = id(body.serviceId, 'serviceId');
-  const type = pick(body.type, ['NF-e', 'NFS-e', 'NFC-e', 'Outro'], 'type');
-  const status = pick(body.status ?? 'registrada', ['rascunho','registrada'], 'status');
-  const ref = str(body.number, 'number', { required: status === 'registrada', max: 70 });
+  const type = attachmentOnly ? 'Outro' : pick(body.type, ['NF-e', 'NFS-e', 'NFC-e', 'Outro'], 'type');
+  const status = attachmentOnly ? 'registrada' : pick(body.status ?? 'registrada', ['rascunho','registrada'], 'status');
+  const ref = str(body.number, 'number', { required: !attachmentOnly && status === 'registrada', max: 70 });
   const series = str(body.series, 'series', { max: 40 });
   const key = str(body.fiscalKey, 'fiscalKey', { max: 100 }).replace(/\s/g, '').toUpperCase() || null;
-  const issued = date(body.date);
+  const issued = attachmentOnly ? today() : date(body.date);
   const amount = number(body.amount, 'amount', { optional: true });
   const uploads = files(body.files ?? []);
+  if (attachmentOnly) check(uploads.length > 0, 'Selecione ao menos um arquivo.', 'files');
   return (await withUploads(db, async staged => {
     if (target) {
       const current = (await record(db, target));

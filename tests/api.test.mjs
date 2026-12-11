@@ -167,6 +167,18 @@ test('nota externa e arquivos são atômicos e acessíveis com permissão fiscal
     assert.deepEqual(downloaded.body,pdf);
     await ok(fiscal,'clients/' + client.id + '/communication','POST',{ event:'documento disponibilizado', fiscalId:fiscalRow.id });
     assert.equal((await ok(fiscal,'fiscal/clients/' + client.id + '/communication')).rows.length,1);
+
+    const attachmentOnly = { clientId:client.id, attachmentOnly:true };
+    assert.equal((await fiscal('fiscal','POST',attachmentOnly)).body.field,'files');
+    assert.equal((await manager('fiscal','POST',{ ...attachmentOnly, files:[file('nota-simples.pdf',pdf)] })).status,403);
+    const simple = await ok(fiscal,'fiscal','POST',{ ...attachmentOnly, files:[file('nota-simples.pdf',pdf)] });
+    assert.equal(simple.number,'');
+    assert.equal(simple.fiscalKey,null);
+    assert.equal(simple.status,'registrada');
+    assert.equal((await ok(fiscal,'fiscal?q=nota-simples')).rows[0].id,simple.id);
+    assert.deepEqual((await fiscal('documents/' + simple.attachments[0].id + '/download')).body,pdf);
+    await ok(fiscal,'documents','POST',{ clientId:client.id, fiscalId:simple.id, files:[file('complemento.xml',xml)] });
+    assert.equal((await ok(fiscal,'fiscal/' + simple.id)).attachments.length,2);
   } finally { app.db.close(); }
 });
 

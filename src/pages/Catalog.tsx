@@ -2,7 +2,7 @@ import { BackupDownload } from '../components/BackupDownload';
 import { useState } from 'react';
 import { api, can, useQuery } from '../lib/api';
 import type { Company, Fiscal, Attachment, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
-import { currency, documentLabel, phoneLabel } from '../lib/format';
+import { currency, documentLabel, fiscalTitle, phoneLabel } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, useAction, useList } from '../components/ui';
 
 export const catalogs = {
@@ -150,7 +150,7 @@ function History({ client, user }: { client: Person; user: SessionUser }) {
         </div>) : <Empty/>}</div>}
       {can(user, 'fiscal.read') && <>
         <div className="rows"><h3>Notas fiscais</h3>{result.data?.notes.length ? result.data.notes.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.type} {row.number}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
+          <div><strong>{fiscalTitle(row)}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
         </div>) : <Empty>Nenhuma nota neste histórico.</Empty>}</div>
         <div className="rows"><h3>Documentos</h3>{result.data?.documents.length ? result.data.documents.map(row => <div className="record" key={row.id}>
           <div><strong>{row.filename}</strong><p>{row.category} · {showTime(row.createdAt)}</p></div><a href={`/api/documents/${row.id}/download`} className="secondary">Baixar original</a>
