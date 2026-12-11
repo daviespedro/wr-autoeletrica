@@ -3,7 +3,7 @@ import { Download, Plus, Printer } from 'lucide-react';
 import { api, ApiError, can, useQuery } from '../lib/api';
 import type { Company, Page, SessionUser } from '../lib/api';
 import { serializeAttachment, fileTypes } from '../lib/attachments';
-import { currency } from '../lib/format';
+import { currency, numberLabel } from '../lib/format';
 import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Picker, SearchBar, moneyValue, option, showTime, useAction, useList } from '../components/ui';
 
@@ -11,11 +11,10 @@ type Vehicle = { id:string; cliente_id:number; clientName:string; placa:string; 
 type Item = { id?:string; tipo:'peca'|'servico'; descricao:string; quantidade:number; valor_unitario:number; subtotal?:number };
 type Quote = {
   id:string; numero:number; cliente_id:number; clientName:string; veiculo_id:string; placa:string; modelo:string;
-  status:string; descricao_problema:string; desconto:number; valor_total:number; observacoes:string; updated_at:string; version:number;
+  status:string; descricao_problema:string; desconto:number; desconto_percentual:number|null;
+  valor_total:number; observacoes:string; updated_at:string; version:number;
   items:Item[]; attachments:{id:number; filename:string; category:string; pending_delete:number}[];
 };
-const states: Record<string, string> = { rascunho:'Rascunho', enviado:'Enviado', aprovado:'Aprovado', concluido:'Concluído', cancelado:'Cancelado' };
-const transitions: Record<string,string[]> = { rascunho:['enviado','cancelado'], enviado:['rascunho','aprovado','cancelado'], aprovado:['concluido','cancelado'] };
 const categories = ['Nota fiscal','Boleto','Outro'];
 
 export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:SessionUser}) {
@@ -32,7 +31,10 @@ export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:Ses
       <SearchBar onSubmit={event => { setPrevious([]); list.apply(event); }} placeholder={quotes ? 'Placa, cliente ou número' : 'Placa, modelo ou cliente'}/>
       {rows.map(row => <div key={row.id} className="record">
           <div><strong>{'numero' in row ? '#' + row.numero + ' · ' : ''}{row.placa} · {row.modelo}</strong>
-            <p>{row.clientName}{'numero' in row ? ' · ' + states[row.status] + (typeof row.valor_total === 'number' ? ' · ' + currency(row.valor_total) : '') : ''}</p></div>
+            <p>{row.clientName}{'numero' in row && <>
+              {row.status === 'cancelado' && ' · Cancelado'}
+              {typeof row.valor_total === 'number' && ' · ' + currency(row.valor_total)}
+            </>}</p></div>
           <Link className="secondary" to={root + '/' + row.id}>{quotes ? 'Abrir orçamento' : 'Abrir cadastro'}</Link>
         </div>)}
       <Load {...result} retry={result.reload}>
@@ -102,11 +104,13 @@ export function QuotePage({ id, user, companyName, printable, navigate }: {
     </div></>;
 }
 function PrintedQuote({ quote, company }: { quote: Quote; company: Pick<Company,'name'> | Company }) {
+  const discountLabel = quote.desconto_percentual == null ? 'Desconto' :
+    'Desconto (' + (quote.desconto_percentual / 100).toLocaleString('pt-BR', { maximumFractionDigits:2 }) + '%)';
   return <PrintDocument company={company} title="Orçamento" reference={'Orçamento #' + quote.numero} date={'Atualizado em ' + showTime(quote.updated_at)}>
+    {quote.status === 'cancelado' && <p className="document-status"><strong>Orçamento cancelado</strong></p>}
     <DocumentDetails fields={[
       { label:'Cliente', value:<strong>{quote.clientName}</strong> },
-      { label:'Veículo', value:quote.modelo + ' · ' + quote.placa },
-      { label:'Estado', value:states[quote.status] }
+      { label:'Veículo', value:quote.modelo + ' · ' + quote.placa }
     ]}/>
     {quote.descricao_problema && <section className="document-section"><h3>Descrição do problema</h3><p>{quote.descricao_problema}</p></section>}
     <section className="document-section">
@@ -123,7 +127,7 @@ function PrintedQuote({ quote, company }: { quote: Quote; company: Pick<Company,
     </section>
     <DocumentTotals label="Total do orçamento" value={currency(quote.valor_total)} lines={[
       { label:'Subtotal', value:currency(quote.valor_total + quote.desconto) },
-      ...(quote.desconto ? [{ label:'Desconto', value:currency(quote.desconto) }] : [])
+      ...(quote.desconto || quote.desconto_percentual ? [{ label:discountLabel, value:currency(quote.desconto) }] : [])
     ]}/>
     {quote.observacoes && <section className="document-section"><h3>Observações</h3><p>{quote.observacoes}</p></section>}
   </PrintDocument>;
@@ -133,8 +137,8 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
   const [client, setClient] = useState(quote?.cliente_id);
   const [dirty, setDirty] = useState(false);
   const [itemRows, setItemRows] = useState(() => (quote?.items ?? []).map(value => ({ key:crypto.randomUUID(), value })));
-  const writable = can(user,'services.write') && (!quote || Boolean(transitions[quote.status]));
-  const status = quote?.status ?? 'rascunho';
+  const [percentageMode, setPercentageMode] = useState(quote?.desconto_percentual != null);
+  const writable = can(user,'services.write') && quote?.status !== 'concluido' && quote?.status !== 'cancelado';
   function addItem(tipo: Item['tipo']) {
     setDirty(true);
     setItemRows(rows => [...rows, { key:crypto.randomUUID(), value:{ tipo, descricao:'', quantidade:1000, valor_unitario:0 } }]);
@@ -146,24 +150,31 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
   return <form className="panel stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
+    const discount = String(data.get('desconto') ?? '').trim();
+    if (percentageMode && !/^\d{1,3}(?:[,.]\d{1,2})?$/.test(discount)) {
+      throw new ApiError('Informe uma porcentagem válida, como 10 ou 7,5.', 422, 'desconto');
+    }
+    const percentage = percentageMode ? Math.round(Number(discount.replace(',','.')) * 100) : null;
+    if (percentage !== null && percentage > 10000) throw new ApiError('Informe um desconto entre 0% e 100%.', 422, 'desconto');
     const items = itemRows.map(({key,value}) => ({
       tipo:value.tipo, descricao:data.get('text-'+key),
       quantidade:Math.round(Number(String(data.get('qty-'+key)).replace(',','.')) * 1000),
       valor_unitario:moneyValue(data.get('price-'+key),'items')
     }));
     const row = await api<{id:string}>(quote ? 'quotes/'+quote.id : 'quotes', quote ? 'PUT' : 'POST', {
-      ...Object.fromEntries(data), desconto:moneyValue(data.get('desconto'),'desconto'), items, version:quote?.version
+      ...Object.fromEntries(data), desconto:percentageMode ? 0 : moneyValue(discount,'desconto'),
+      desconto_percentual:percentage, items, version:quote?.version
     });
     setDirty(false);
     saved(row.id);
   }, '')}>
     {quote && <p className="muted">Última alteração em {showTime(quote.updated_at)} · Total registrado {currency(quote.valor_total)}</p>}
+    {quote?.status === 'cancelado' && <p className="muted">Orçamento cancelado.</p>}
+    {quote?.status === 'concluido' && <p className="muted">Este orçamento está fechado para edição.</p>}
     <fieldset disabled={!writable || action.pending} className="form-grid">
       <Picker type="clients" name="cliente_id" label="Cliente" error={action.error} required onSelect={value => setClient(value?.id)}
         selected={quote ? {id:quote.cliente_id,name:quote.clientName} : null}/>
       {client && <VehiclePicker key={client} client={client} current={quote?.cliente_id === client ? quote : undefined} error={action.error}/>}
-      <Field name="status" label="Estado" defaultValue={status} options={[status,...(transitions[status] ?? [])].map(value=>option(value,states[value]))} error={action.error}/>
-      <Money name="desconto" label="Desconto" value={quote?.desconto ?? 0} error={action.error} required/>
       <Field name="descricao_problema" label="Descrição do problema" multiline defaultValue={quote?.descricao_problema} error={action.error}/>
       <Field name="observacoes" label="Observações" multiline defaultValue={quote?.observacoes} error={action.error}/>
     </fieldset>
@@ -181,6 +192,14 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
         setItemRows(rows => rows.filter(row=>row.key!==key));
       }}>{value.tipo === 'peca' ? 'Remover peça' : 'Remover serviço'}</button></div>}
     </fieldset>)}
+    <fieldset className="form-grid" disabled={!writable || action.pending}>
+      <Field label="Tipo de desconto" options={[option('valor','Valor em reais'),option('percentual','Porcentagem')]}
+        defaultValue={percentageMode ? 'percentual' : 'valor'} onChange={event => setPercentageMode(event.target.value === 'percentual')}/>
+      {percentageMode ?
+        <Field key="percentual" name="desconto" label="Desconto (%)" inputMode="decimal"
+          defaultValue={numberLabel(quote?.desconto_percentual ?? 0)} error={action.error} required/> :
+        <Money key="valor" name="desconto" label="Desconto (R$)" value={quote?.desconto ?? 0} error={action.error} required/>}
+    </fieldset>
     <FormStatus action={action}/>
     {(writable || quote) && <div className="actions">
       {writable && <button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar orçamento'}</button>}

@@ -63,7 +63,7 @@ export async function streamBackup(db, user, exportedAt, write) {
 }
 
 const newTables = new Set(['veiculos','orcamentos','orcamento_itens']);
-const newColumns = new Set(['orcamento_id','authid','email','storagepath','storagebytes','encoding','pending_delete']);
+const newColumns = new Set(['orcamento_id','desconto_percentual','authid','email','storagepath','storagebytes','encoding','pending_delete']);
 const identityTables = tables.filter(table => !['company','cash_opening',...newTables].includes(table));
 
 function readValue(row, name) {

@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS orcamentos (
   cliente_id INTEGER NOT NULL REFERENCES clients(id), veiculo_id UUID NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('rascunho','enviado','aprovado','concluido','cancelado')),
   descricao_problema TEXT NOT NULL, desconto BIGINT NOT NULL CHECK (desconto>=0),
+  desconto_percentual INTEGER CHECK (desconto_percentual BETWEEN 0 AND 10000),
   valor_total BIGINT NOT NULL CHECK (valor_total>=0), observacoes TEXT NOT NULL,
   created_by INTEGER REFERENCES users(id), updated_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,

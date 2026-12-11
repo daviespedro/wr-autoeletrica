@@ -102,19 +102,23 @@ export async function saveQuote(db, user, quoteId, body) {
   const client = id(body.cliente_id, 'cliente_id', true);
   const vehicle = str(body.veiculo_id, 'veiculo_id', { required: true, max: 36 });
   check(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(vehicle), 'Selecione um veículo válido.', 'veiculo_id');
-  const status = pick(body.status, Object.keys(statuses), 'status');
-  const description = str(body.descricao_problema, 'descricao_problema', { max: 4000, required: !['rascunho','cancelado'].includes(status) });
   const notes = str(body.observacoes, 'observacoes', { max: 4000 });
   const items = quoteItems(body.items);
-  if (!['rascunho','cancelado'].includes(status)) check(items.length, 'Inclua ao menos um item para avançar.', 'items');
   const subtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
-  const discount = number(body.desconto, 'desconto', { max: subtotal });
+  const percentage = number(body.desconto_percentual, 'desconto', { max: 10000, optional: true });
+  const discount = percentage == null
+    ? number(body.desconto, 'desconto', { max: subtotal })
+    : Number((BigInt(subtotal) * BigInt(percentage) + 5000n) / 10000n);
   return withTransaction(db, async () => {
+    const old = quoteId ? found(await db.prepare('SELECT * FROM orcamentos WHERE id=?').get(quoteId)) : undefined;
+    const status = pick(body.status ?? old?.status ?? 'rascunho', Object.keys(statuses), 'status');
+    const requireDetails = !['rascunho','cancelado'].includes(status);
+    const description = str(body.descricao_problema, 'descricao_problema', { max: 4000, required: requireDetails });
+    if (requireDetails) check(items.length, 'Inclua ao menos um item.', 'items');
     await activeEntity(db, 'clients', client, 'cliente_id');
     check(await db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(vehicle, client), 'Selecione um veículo deste cliente.', 'veiculo_id');
-    const values = [client, vehicle, status, description, discount, subtotal - discount, notes, user.id, now()];
-    if (quoteId) {
-      const old = found(await db.prepare('SELECT * FROM orcamentos WHERE id=?').get(quoteId));
+    const values = [client, vehicle, status, description, discount, percentage, subtotal - discount, notes, user.id, now()];
+    if (old) {
       version(old, body.version);
       check(statuses[old.status].includes(status) || (old.status === status && !['concluido','cancelado'].includes(status)),
         'A mudança de estado não é permitida.', 'status', 409);
@@ -122,15 +126,15 @@ export async function saveQuote(db, user, quoteId, body) {
         check(!await db.prepare('SELECT id FROM documents WHERE orcamento_id=? LIMIT 1').get(quoteId),
           'O orçamento já tem documentos vinculados ao cliente.', 'cliente_id', 409);
       }
-      await db.prepare(`UPDATE orcamentos SET cliente_id=?,veiculo_id=?,status=?,descricao_problema=?,desconto=?,valor_total=?,
+      await db.prepare(`UPDATE orcamentos SET cliente_id=?,veiculo_id=?,status=?,descricao_problema=?,desconto=?,desconto_percentual=?,valor_total=?,
         observacoes=?,updated_by=?,updated_at=?,version=version+1 WHERE id=?`).run(...values, quoteId);
       await db.prepare('DELETE FROM orcamento_itens WHERE orcamento_id=?').run(quoteId);
     } else {
       check(status === 'rascunho', 'O orçamento começa em rascunho.', 'status');
       quoteId = randomUUID();
       const { numero } = await db.prepare('SELECT coalesce(max(numero),0)+1 AS numero FROM orcamentos').get();
-      await db.prepare(`INSERT INTO orcamentos(cliente_id,veiculo_id,status,descricao_problema,desconto,valor_total,
-        observacoes,updated_by,updated_at,id,numero,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      await db.prepare(`INSERT INTO orcamentos(cliente_id,veiculo_id,status,descricao_problema,desconto,desconto_percentual,valor_total,
+        observacoes,updated_by,updated_at,id,numero,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(...values, quoteId, numero, user.id, now());
     }
     const statement = db.prepare(`INSERT INTO orcamento_itens(id,orcamento_id,tipo,descricao,quantidade,valor_unitario,subtotal,created_at,posicao)

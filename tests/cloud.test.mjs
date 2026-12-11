@@ -105,13 +105,20 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     const vehicle = await staff('vehicles','POST',{cliente_id:client.id,placa:'abc1d23',modelo:'Modelo Exemplo'});
     assert.equal(vehicle.placa,'ABC1D23');
     assert.equal(vehicle.ano,null);
-    const quote = {cliente_id:client.id,veiculo_id:vehicle.id,status:'rascunho',descricao_problema:'Teste de alternador',desconto:100,
+    const quote = {cliente_id:client.id,veiculo_id:vehicle.id,descricao_problema:'Teste de alternador',desconto:100,
       items:[{tipo:'servico',descricao:'Revisão',quantidade:1500,valor_unitario:4000}]};
     const created = await staff('quotes','POST',quote);
     assert.equal((await staff('quotes?q=ABC1D23')).rows[0].numero,1);
     assert.equal((await staff('quotes/'+created.id)).valor_total,5900);
+    assert.equal((await call('quotes/'+created.id,'PUT',{...quote,desconto_percentual:10001,version:1},manager.cookie)).status,422);
     await staff('quotes/'+created.id,'PUT',{...quote,status:'enviado',version:1});
     assert.equal((await call('quotes/'+created.id,'PUT',{...quote,version:1},manager.cookie)).status,409);
+    await staff('quotes/'+created.id,'PUT',{...quote,desconto_percentual:1250,version:2});
+    const discounted = await staff('quotes/'+created.id);
+    assert.equal(discounted.status,'enviado');
+    assert.equal(discounted.desconto_percentual,1250);
+    assert.equal(discounted.desconto,750);
+    assert.equal(discounted.valor_total,5250);
     const restricted = await fiscal('quotes/'+created.id);
     assert.equal(Object.hasOwn(restricted,'items'),false);
     const original = Buffer.from('<nota><descricao>' + 'amostra '.repeat(200) + '</descricao></nota>');
@@ -133,17 +140,21 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     try {
       const cloudDest = postgresConnection(destination, cloud);
       await importBackup(cloudDest, backup);
-      const restoredQuote = await cloudDest.prepare('SELECT valor_total FROM orcamentos WHERE id=?').get(created.id);
-      assert.equal(restoredQuote.valor_total,5900);
+      const restoredQuote = await cloudDest.prepare('SELECT valor_total,desconto_percentual FROM orcamentos WHERE id=?').get(created.id);
+      assert.equal(restoredQuote.valor_total,5250);
+      assert.equal(restoredQuote.desconto_percentual,1250);
       assert.equal((await cloudDest.prepare('SELECT count(*) AS count FROM users WHERE authId IS NOT NULL').get()).count,0);
       const next = await cloudDest.prepare('INSERT INTO clients(name,personType,phone,otherPhone,email,address,notes,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?)')
         .run('Segundo cliente','PF','','','','','',now(),now());
       assert.ok(next.lastInsertRowid > client.id);
     } finally { await destination.close(); }
 
-    await importBackup(sqlite, backup);
+    const legacyBackup = structuredClone(backup);
+    delete legacyBackup.records.orcamentos[0].desconto_percentual;
+    await importBackup(sqlite, legacyBackup);
     assert.deepEqual(Buffer.from(sqlite.prepare('SELECT contents FROM documents').get().contents),original);
-    assert.equal(sqlite.prepare('SELECT valor_total FROM orcamentos').get().valor_total,5900);
+    assert.equal(sqlite.prepare('SELECT valor_total FROM orcamentos').get().valor_total,5250);
+    assert.equal(sqlite.prepare('SELECT desconto_percentual FROM orcamentos').get().desconto_percentual,null);
 
     await fiscal('quotes/'+created.id+'/documents/'+attachment.id,'DELETE',{});
     assert.equal(objects.size,1);
