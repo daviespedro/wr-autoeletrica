@@ -27,7 +27,13 @@ const menu = [
   { title: 'Empresa', path: '/empresa', permission: 'company.read', icon: Building2 }
 ];
 type Session = { authMode?: 'supabase' | 'local'; user: SessionUser | null; company: { name: string } };
-const currentInvite = () => new URLSearchParams(location.hash.slice(1)).get('convite') ?? undefined;
+const currentPasswordLink = () => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const invite = params.get('convite');
+  const recovery = params.get('recuperar');
+  if (invite) return { token: invite, type: 'invite' as const };
+  if (recovery) return { token: recovery, type: 'recovery' as const };
+};
 const currentPath = () => location.pathname.replace(/\/$/, '') || '/';
 export default function App() {
   return <><ConnectionBanner/><WorkshopApp/></>;
@@ -37,7 +43,7 @@ function WorkshopApp() {
   const [sessionError, setSessionError] = useState<Error>();
   const [path, setPath] = useState(currentPath);
   const [flash, setFlash] = useState('');
-  const [invite, setInvite] = useState(currentInvite);
+  const [passwordLink, setPasswordLink] = useState(currentPasswordLink);
   const action = useAction();
   const refresh = useCallback(async () => {
     try { setSession(await api<Session>('session')); setSessionError(undefined); }
@@ -54,7 +60,7 @@ function WorkshopApp() {
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const expired = () => { setSession(previous => previous ? { ...previous, user: null } : previous); };
-    const hashChange = () => setInvite(currentInvite());
+    const hashChange = () => setPasswordLink(currentPasswordLink());
     const pop = () => { setPath(currentPath()); setFlash(''); };
     const follow = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
@@ -84,7 +90,10 @@ function WorkshopApp() {
   }, [cashUntil, setCash]);
   if (sessionError && !session) return <div className="login"><div className="panel"><Load loading={false} error={sessionError} retry={refresh}>{null}</Load></div></div>;
   if (!session) return <div className="login" role="status">Carregando sessão…</div>;
-  if (invite || !session.user) return <Login online={session.authMode === 'supabase'} invite={invite} onDone={() => { setInvite(undefined); setPath(currentPath()); void refresh(); }}/>;
+  const online = session.authMode === 'supabase';
+  const activeLink = passwordLink?.type === 'invite' || online ? passwordLink : undefined;
+  if (activeLink || !session.user) return <Login key={activeLink?.token} online={online} invite={activeLink?.token} linkType={activeLink?.type}
+    onDone={() => { setPasswordLink(undefined); setPath(currentPath()); void refresh(); }}/>;
   const user = session.user;
   const selected = path === '/' ? '/' : '/' + path.split('/')[1];
   return <div className="app-shell">

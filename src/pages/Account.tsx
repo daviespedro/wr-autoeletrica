@@ -12,7 +12,9 @@ export function Brand({ name = workshopName, decorative = false }: { name?: stri
     {!decorative && <strong>{name}</strong>}
   </div>;
 }
-export function Login({ invite, online, onDone }: { invite?: string; online?: boolean; onDone: () => void }) {
+export function Login({ invite, linkType = 'invite', online, onDone }: {
+  invite?: string; linkType?: 'invite' | 'recovery'; online?: boolean; onDone: () => void;
+}) {
   const action = useAction();
   const invitationClient = useRef<ReturnType<typeof import('../lib/supabase').supabaseAuth> | null>(null);
   const [passwordSaved, setPasswordSaved] = useState(false);
@@ -25,8 +27,8 @@ export function Login({ invite, online, onDone }: { invite?: string; online?: bo
         const client = invitationClient.current ?? supabaseAuth();
         if (!passwordSaved) {
           if (!invitationClient.current) {
-            const verified = await client.auth.verifyOtp({ token_hash: invite, type: 'invite' });
-            if (verified.error || !verified.data.session) throw new ApiError('O link é inválido ou expirou. Peça um novo convite.', 401, 'password');
+            const verified = await client.auth.verifyOtp({ token_hash: invite, type: linkType });
+            if (verified.error || !verified.data.session) throw new ApiError('O link é inválido ou expirou. Solicite um novo link.', 401, 'password');
             invitationClient.current = client;
             setInvitedEmail(verified.data.user?.email ?? '');
           }
