@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Download, Plus } from 'lucide-react';
+import { Download, Plus, Printer } from 'lucide-react';
 import { api, ApiError, can, useQuery } from '../lib/api';
-import type { Page, SessionUser } from '../lib/api';
+import type { Company, Page, SessionUser } from '../lib/api';
 import { serializeAttachment, fileTypes } from '../lib/attachments';
 import { currency } from '../lib/format';
+import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Picker, SearchBar, moneyValue, option, showTime, useAction, useList } from '../components/ui';
 
 type Vehicle = { id:string; cliente_id:number; clientName:string; placa:string; modelo:string; marca:string; ano:number|null; cor:string; version:number };
@@ -72,16 +73,53 @@ export function VehiclePage({ id, user, navigate }: {id?:string; user:SessionUse
       </Load>
     </div></>;
 }
-export function QuotePage({ id, user, navigate }: {id?:string; user:SessionUser; navigate:(path:string, message?:string)=>void}) {
+export function QuotePage({ id, user, companyName, printable, navigate }: {
+  id?:string; user:SessionUser; companyName:string; printable?:boolean; navigate:(path:string, message?:string)=>void;
+}) {
   const result = useQuery<Quote>(id ? 'quotes/'+id : null);
+  const company = useQuery<Company>(printable && can(user,'company.read') ? 'company' : null);
   const quote = result.data;
   return <><Heading title={quote ? 'Orçamento #' + quote.numero : id ? 'Orçamento' : 'Novo orçamento'}/>
-    <div className="stack"><div><Link className="secondary" to="/orcamentos">Voltar para orçamentos</Link></div>
+    <div className="stack">
+      <div className="actions no-print">
+        <Link className="secondary" to={printable ? '/orcamentos/' + id : '/orcamentos'}>{printable ? 'Voltar ao orçamento' : 'Voltar para orçamentos'}</Link>
+        {quote && can(user,'services.read') && (printable ? <PrintButton/> :
+          <Link className="secondary" to={'/orcamentos/' + id + '/imprimir'}><Printer size={17}/>Imprimir ou salvar PDF</Link>)}
+      </div>
       <Load {...result} retry={result.reload}>{null}</Load>
-      {(!id || quote) && can(user,'services.read') && <QuoteForm key={quote?.version} quote={quote} user={user}
-        saved={savedId => id ? result.reload() : navigate('/orcamentos/'+savedId,'Orçamento salvo.')}/>}
-      {quote && can(user,'fiscal.read') && <QuoteAttachments quote={quote} user={user} reload={result.reload}/>}
+      {printable ? quote && <PrintedQuote quote={quote} company={company.data ?? { name:companyName }}/> : <>
+        {(!id || quote) && can(user,'services.read') && <QuoteForm key={quote?.version} quote={quote} user={user}
+          saved={savedId => id ? result.reload() : navigate('/orcamentos/'+savedId,'Orçamento salvo.')}/>}
+        {quote && can(user,'fiscal.read') && <QuoteAttachments quote={quote} user={user} reload={result.reload}/>}
+      </>}
     </div></>;
+}
+function PrintedQuote({ quote, company }: { quote: Quote; company: Pick<Company,'name'> | Company }) {
+  return <PrintDocument company={company} title="Orçamento" reference={'Orçamento #' + quote.numero} date={'Atualizado em ' + showTime(quote.updated_at)}>
+    <DocumentDetails fields={[
+      { label:'Cliente', value:<strong>{quote.clientName}</strong> },
+      { label:'Veículo', value:quote.modelo + ' · ' + quote.placa },
+      { label:'Estado', value:states[quote.status] }
+    ]}/>
+    {quote.descricao_problema && <section className="document-section"><h3>Descrição do problema</h3><p>{quote.descricao_problema}</p></section>}
+    <section className="document-section">
+      <h3>Peças e serviços</h3>
+      <div className="table-scroll"><table>
+        <thead><tr><th scope="col">Item</th><th scope="col" className="numeric">Qtd.</th><th scope="col" className="numeric">Unitário</th><th scope="col" className="numeric">Subtotal</th></tr></thead>
+        <tbody>{quote.items.length ? quote.items.map((item, index) => <tr key={item.id ?? index}>
+          <td>{item.descricao}<small>{item.tipo === 'peca' ? 'Peça' : 'Serviço'}</small></td>
+          <td className="numeric">{(item.quantidade / 1000).toLocaleString('pt-BR', { maximumFractionDigits:3 })}</td>
+          <td className="numeric">{currency(item.valor_unitario)}</td>
+          <td className="numeric">{currency(item.subtotal ?? Math.round(item.quantidade * item.valor_unitario / 1000))}</td>
+        </tr>) : <tr><td colSpan={4}>Nenhum item registrado.</td></tr>}</tbody>
+      </table></div>
+    </section>
+    <DocumentTotals label="Total do orçamento" value={currency(quote.valor_total)} lines={[
+      { label:'Subtotal', value:currency(quote.valor_total + quote.desconto) },
+      ...(quote.desconto ? [{ label:'Desconto', value:currency(quote.desconto) }] : [])
+    ]}/>
+    {quote.observacoes && <section className="document-section"><h3>Observações</h3><p>{quote.observacoes}</p></section>}
+  </PrintDocument>;
 }
 function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; saved:(id:string)=>void}) {
   const action = useAction();

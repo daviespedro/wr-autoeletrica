@@ -4,7 +4,7 @@ import { api, can, useQuery } from '../lib/api';
 import type { Page, Receipt, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, today, useAction, useList } from '../components/ui';
-import { Brand } from './Account';
+import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 
 const statuses = ['rascunho','emitido','cancelado'];
 const methods = ['Pix','Dinheiro','Cartão de crédito','Cartão de débito','Transferência','Outro'];
@@ -114,15 +114,16 @@ function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
 function ReceiptPrint({ row }: { row: Receipt }) {
   if (!row.snapshot) return <Empty>O recibo fica disponível para impressão após a emissão.</Empty>;
   const { company, client, service } = row.snapshot;
-  return <><div className="no-print"><button className="primary" onClick={() => window.print()}><Printer size={16}/>Imprimir ou salvar PDF</button></div>
-    <article className="document stack">
-      <header className="receipt-heading"><Brand decorative/><div><h2>{company.name}</h2><p>CNPJ {documentLabel(company.taxId)}</p><p>{[company.address, company.phone, company.email].filter(Boolean).join(' · ')}</p></div></header>
-      <div><h3>Recibo de pagamento #{row.id}</h3><p>Recebido em {showDate(row.date)}</p></div>
-      {row.status === 'cancelado' && <strong>RECIBO CANCELADO · {row.cancelReason}</strong>}
-      <div><strong>{client.name}</strong><p>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</p></div>
-      {row.serviceId && <p>Serviço #{row.serviceId} · {service}</p>}
-      {row.description && <p>{row.description}</p>}
-      <p>Forma de pagamento: {row.method}</p><strong>Valor recebido: {currency(row.amount)}</strong>
-    </article>
+  return <><div className="no-print"><PrintButton/></div>
+    <PrintDocument company={company} title="Recibo de pagamento" reference={'Recibo #' + row.id} date={'Recebido em ' + showDate(row.date)}>
+      {row.status === 'cancelado' && <p className="document-status"><strong>Recibo cancelado</strong>{row.cancelReason && ' · ' + row.cancelReason}</p>}
+      <DocumentDetails fields={[
+        { label:'Cliente', value:<><strong>{client.name}</strong><br/>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</> },
+        { label:'Forma de pagamento', value:row.method },
+        ...(row.serviceId ? [{ label:'Serviço #' + row.serviceId, value:service || 'Serviço vinculado' }] : [])
+      ]}/>
+      {row.description && <section className="document-section"><h3>Referência do pagamento</h3><p>{row.description}</p></section>}
+      <DocumentTotals label={row.status === 'cancelado' ? 'Valor do recibo cancelado' : 'Valor recebido'} value={currency(row.amount)}/>
+    </PrintDocument>
   </>;
 }

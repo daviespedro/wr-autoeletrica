@@ -4,7 +4,8 @@ import { flushSync } from 'react-dom';
 import { LockKeyhole, Printer, UnlockKeyhole } from 'lucide-react';
 import { ApiError, api, can, useQuery } from '../lib/api';
 import type { CashEntry, CashSummary, Page, SessionUser } from '../lib/api';
-import { currency, documentLabel } from '../lib/format';
+import { currency } from '../lib/format';
+import { DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 export function Cash({ user, setCash }: { user: SessionUser; setCash: (value: number) => void }) {
@@ -156,7 +157,7 @@ export function CashClosingPage({ user, mode }: { user: SessionUser; mode: Perio
         <Link className="secondary" to="/caixa">Voltar ao caixa</Link>
         {unlocked && <Field label={daily ? 'Data do fechamento' : 'Mês do fechamento'} type={daily ? 'date' : 'month'} value={selected}
           onChange={event => { if (event.target.value) setSelected(event.target.value); }}/>}
-        {unlocked && closing.data && <button className="secondary" onClick={() => window.print()}><Printer size={17}/>Imprimir fechamento</button>}
+        {unlocked && closing.data && <PrintButton/>}
       </div>
       {unlocked ? <Load {...closing} retry={closing.reload}>
         {closing.data && <PrintedClosing period={mode} report={closing.data} preview/>}
@@ -165,30 +166,25 @@ export function CashClosingPage({ user, mode }: { user: SessionUser; mode: Perio
   </>;
 }
 function PrintedClosing({ period, report, preview }: { period: Period; report: ClosingReport; preview?: boolean }) {
-  return <article className={'document cash-print' + (preview ? ' cash-print-preview' : '')}>
-    <header>
-      <h2>{report.company.name}</h2>
-      <p>CNPJ {documentLabel(report.company.taxId)}</p>
-      <h3>{period === 'day' ? 'Fechamento do dia' : 'Fechamento do mês'}</h3>
-      <p>{report.from === report.to ? showDate(report.from) : showDate(report.from) + ' a ' + showDate(report.to)}</p>
-    </header>
-    <dl className="print-totals">
-      <dt>Saldo anterior</dt><dd>{currency(report.openingBalance)}</dd>
-      {report.opened && <><dt>Abertura no período</dt><dd>{currency(report.opened.amount)}</dd></>}
-      <dt>Entradas</dt><dd>{currency(report.credits)}</dd>
-      <dt>Saídas</dt><dd>{currency(report.debits)}</dd>
-      <dt><strong>Saldo final</strong></dt><dd><strong>{currency(report.balance)}</strong></dd>
-    </dl>
-    <table>
+  const title = period === 'day' ? 'Fechamento do dia' : 'Fechamento do mês';
+  const date = report.from === report.to ? showDate(report.from) : showDate(report.from) + ' a ' + showDate(report.to);
+  return <PrintDocument company={report.company} title={title} date={date} className={preview ? '' : 'document-print-only'}>
+    <DocumentTotals label="Saldo final" value={currency(report.balance)} lines={[
+      { label:'Saldo anterior', value:currency(report.openingBalance) },
+      ...(report.opened ? [{ label:'Abertura no período', value:currency(report.opened.amount) }] : []),
+      { label:'Entradas', value:currency(report.credits) },
+      { label:'Saídas', value:currency(report.debits) }
+    ]}/>
+    <div className="table-scroll"><table>
       <thead><tr><th scope="col">Data</th><th scope="col">Lançamento</th><th scope="col">Tipo</th><th scope="col" className="numeric">Valor</th></tr></thead>
       <tbody>{report.rows.length ? report.rows.map(row => <tr key={row.id}>
         <td>{showDate(row.date)}</td>
         <td>#{row.id} · {row.description}{row.reversalOf ? ' · Estorno de #' + row.reversalOf : ''}</td>
         <td>{row.kind}</td><td className="numeric">{currency(row.amount)}</td>
       </tr>) : <tr><td colSpan={4}>Nenhuma movimentação neste período.</td></tr>}</tbody>
-    </table>
-    <p>Gerado em {showTime(report.generatedAt)}</p>
-  </article>;
+    </table></div>
+    <p className="document-footer">Gerado em {showTime(report.generatedAt)}</p>
+  </PrintDocument>;
 }
 function Metric({ label, value }: { label: string; value: number }) {
   return <div className="panel metric"><span className="muted">{label}</span><strong>{currency(value)}</strong></div>;

@@ -150,13 +150,17 @@ function Route({ path, user, company, navigate, refresh, setCash }: {
     if (!record) return <Catalog kind={kind} user={user}/>;
     if (id || record === 'novo') return <CatalogDetail kind={kind} id={id} user={user} navigate={navigate}/>;
   }
-  if ((section === 'orcamentos' || section === 'veiculos') && !action) {
+  if ((section === 'orcamentos' || section === 'veiculos') && (!action || (section === 'orcamentos' && action === 'imprimir'))) {
     const quotes = section === 'orcamentos';
     if (!can(user, 'services.read') && !(quotes && can(user, 'fiscal.read'))) return denied;
     if (!record) return <WorkshopList mode={quotes ? 'quotes' : 'vehicles'} user={user}/>;
     if (record === 'novo' && !can(user,'services.write')) return denied;
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(record) ? record : undefined;
-    if (uuid || record === 'novo') return quotes ? <QuotePage id={uuid} user={user} navigate={navigate}/> : <VehiclePage id={uuid} user={user} navigate={navigate}/>;
+    if (action === 'imprimir') {
+      if (!can(user,'services.read')) return denied;
+      return uuid ? <QuotePage id={uuid} user={user} companyName={company} printable navigate={navigate}/> : missing;
+    }
+    if (uuid || record === 'novo') return quotes ? <QuotePage id={uuid} user={user} companyName={company} navigate={navigate}/> : <VehiclePage id={uuid} user={user} navigate={navigate}/>;
   }
   if (section === 'servicos') {
     if (!can(user, record === 'novo' ? 'services.write' : 'services.read')) return denied;

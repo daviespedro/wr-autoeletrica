@@ -3,7 +3,7 @@ import { Printer, Plus } from 'lucide-react';
 import { api, can, useQuery } from '../lib/api';
 import type { Item, Page, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel } from '../lib/format';
-import { Brand } from './Account';
+import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 export function Services({ user }: { user: SessionUser }) {
@@ -124,14 +124,13 @@ function Receipt({ row }: { row: Service }) {
   if (!row.snapshot) return <Empty>O comprovante fica disponível após a conclusão do serviço.</Empty>;
   const { company, client } = row.snapshot;
   return <>
-    <div className="no-print"><button className="primary" onClick={() => window.print()}><Printer size={17}/>Imprimir ou salvar PDF</button></div>
-    <article className="document stack">
-      <header className="receipt-heading"><Brand decorative/><div><h2>{company.name}</h2><p>CNPJ {documentLabel(company.taxId)}</p><p>{[company.address, company.phone, company.email].filter(Boolean).join(' · ')}</p></div></header>
-      <div><h3>Comprovante de serviço — sem valor fiscal</h3><p>Serviço #{row.id} · {showDate(row.date)}</p>{row.status === 'cancelado' && <strong>Serviço cancelado</strong>}</div>
-      <div><strong>{client.name}</strong><p>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</p></div>
-      <p>{row.description}</p>
+    <div className="no-print"><PrintButton/></div>
+    <PrintDocument company={company} title="Comprovante de serviço" reference={'Serviço #' + row.id + ' · Sem valor fiscal'} date={showDate(row.date)}>
+      {row.status === 'cancelado' && <p className="document-status"><strong>Serviço cancelado</strong></p>}
+      <DocumentDetails fields={[{ label:'Cliente', value:<><strong>{client.name}</strong><br/>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</> }]}/>
+      {row.description && <section className="document-section"><h3>Serviço realizado</h3><p>{row.description}</p></section>}
       {row.items.length > 0 && <ItemsTable items={row.items}/>}
-      <div><p>Mão de obra {currency(row.labor)}</p><strong>Total do serviço {currency(row.total)}</strong></div>
-    </article>
+      <DocumentTotals lines={[{ label:'Mão de obra', value:currency(row.labor) }]} label="Total do serviço" value={currency(row.total)}/>
+    </PrintDocument>
   </>;
 }
