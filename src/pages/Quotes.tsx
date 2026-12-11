@@ -88,8 +88,7 @@ export function QuotePage({ id, user, companyName, printable, navigate }: {
     <div className="stack">
       <div className="actions no-print">
         <Link className="secondary" to={printable ? '/orcamentos/' + id : '/orcamentos'}>{printable ? 'Voltar ao orçamento' : 'Voltar para orçamentos'}</Link>
-        {quote && can(user,'services.read') && (printable ? <PrintButton/> :
-          <Link className="secondary" to={'/orcamentos/' + id + '/imprimir'}><Printer size={17}/>Imprimir ou salvar PDF</Link>)}
+        {quote && printable && <PrintButton/>}
       </div>
       <Load {...result} retry={result.reload}>{null}</Load>
       {printable ? quote && <PrintedQuote quote={quote} company={company.data ?? { name:companyName }}/> : <>
@@ -183,7 +182,10 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
       }}>{value.tipo === 'peca' ? 'Remover peça' : 'Remover serviço'}</button></div>}
     </fieldset>)}
     <FormStatus action={action}/>
-    {writable && <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar orçamento'}</button></div>}
+    {(writable || quote) && <div className="actions">
+      {writable && <button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar orçamento'}</button>}
+      {quote && !action.pending && <Link className="secondary" to={'/orcamentos/' + quote.id + '/imprimir'}><Printer size={17}/>Abrir PDF do orçamento</Link>}
+    </div>}
   </form>;
 }
 function QuoteLineFields({ item, fieldKey, writable }: { item: Item; fieldKey: string; writable: boolean }) {
