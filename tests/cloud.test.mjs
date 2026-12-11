@@ -79,10 +79,17 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal(unknown.status,401);
     assert.deepEqual(unknown.body, failed.body);
     const manager = await call('login','POST',{username:' GESTOR ',password});
-    const mavi = await call('login/supabase','POST',{accessToken:'fiscal'});
+    const mavi = await call('login/supabase','POST',{accessToken:'fiscal',remember:true});
     assert.equal(manager.status,200,JSON.stringify(manager.body));
     assert.match(manager.headers['Set-Cookie'], /HttpOnly.*Secure/);
+    assert.match(manager.headers['Set-Cookie'], /Max-Age=28800;/);
+    assert.match(mavi.headers['Set-Cookie'], /HttpOnly; SameSite=Strict; Max-Age=2592000; Secure/);
     assert.equal((await call('session','GET',null,manager.cookie)).body.user.username,'gestor');
+    const rememberedManager = await call('login','POST',{username:'gestor',password,remember:true});
+    assert.match(rememberedManager.headers['Set-Cookie'], /Max-Age=2592000;/);
+    const revoked = await call('logout','POST',{},rememberedManager.cookie);
+    assert.match(revoked.headers['Set-Cookie'], /Max-Age=0;/);
+    assert.equal((await call('session','GET',null,rememberedManager.cookie)).body.user,null);
     assert.equal(mavi.status,200,JSON.stringify(mavi.body));
     const as = cookie => async (path, method, payload) => {
       const result = await call(path,method,payload,cookie);

@@ -14,5 +14,11 @@ export default async function run(req, res) {
     }
     handler = createApi(openPostgres(process.env.WR_DATABASE_URL, supabaseConfig()), { publicOrigin: origin });
   }
-  return handler(req, res, new URL(req.url, process.env.WR_ORIGIN));
+  const url = new URL(req.url, process.env.WR_ORIGIN);
+  if (url.pathname === '/api/dispatch') {
+    const path = url.searchParams.get('__wr_path') ?? '';
+    url.pathname = '/api/' + path;
+  }
+  url.searchParams.delete('__wr_path');
+  return handler(req, res, url);
 }

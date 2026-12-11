@@ -101,7 +101,7 @@ O modo online mantém a interface, a API e as permissões da WR. Usa PostgreSQL 
 2. Configure as variáveis indicadas em [.env.example](.env.example). Use a conexão direta ou o pooler em modo sessão. Em produção, use `WR_ORIGIN` com HTTPS. Para teste online neste computador, coloque as credenciais em `.env.local` com `WR_ORIGIN=http://127.0.0.1:4180` e `WR_PORT=4180`, e execute `npm run start:cloud` depois do build. As duas variáveis `VITE_` devem estar disponíveis na compilação. Execute `npm run build` novamente depois de configurá-las.
 3. Para trazer dados existentes, exporte o backup JSON da instalação atual e importe em destino online vazio, com `npm run cloud -- import /caminho/backup.json`. A importação transfere arquivos para o bucket e mantém os vínculos. Use primeiro dados sintéticos em ambiente de teste.
 4. Crie as contas por e-mail no painel do Supabase Auth. Vincule o UUID de cada usuário à conta da WR com `npm run cloud -- link alemar UUID_DO_AUTH` e `npm run cloud -- link mavi UUID_DO_AUTH`. Faça o vínculo depois da importação quando houver dados anteriores. A senha online pertence ao Supabase Auth.
-5. Configure a hospedagem Node 24 e a origem pública. Os arquivos `vercel.json` e `api/[...route].mjs` preparam o frontend estático e a API para a Vercel. A rota `GET /api/health` verifica a conexão e retorna apenas o estado do serviço.
+5. Configure a hospedagem Node 24 e a origem pública. Os arquivos `vercel.json` e `api/dispatch.mjs` preparam o frontend estático e a API para a Vercel. A rota `GET /api/health` verifica a conexão e retorna apenas o estado do serviço.
 
 ### Atividade diária e quedas de conexão
 

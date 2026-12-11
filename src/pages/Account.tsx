@@ -21,6 +21,7 @@ export function Login({ invite, linkType = 'invite', online, onDone }: {
   const [invitedEmail, setInvitedEmail] = useState('');
   return <main className="login">
     <form className="panel stack" onSubmit={event => action.submit(event, async data => {
+      const remember = data.has('remember');
       if (online && invite) {
         const { supabaseAuth } = await import('../lib/supabase');
         const password = String(data.get('password'));
@@ -41,12 +42,12 @@ export function Login({ invite, linkType = 'invite', online, onDone }: {
           : await client.auth.signInWithPassword({ email: invitedEmail, password });
         if (result.error || !result.data.session) throw new ApiError('Falha ao entrar. Confira os dados e a conexão.', 401, 'password');
         try {
-          await api('login/supabase', 'POST', { accessToken: result.data.session.access_token });
+          await api('login/supabase', 'POST', { accessToken: result.data.session.access_token, remember });
         } finally {
           await client.auth.signOut({ scope: 'local' }).catch(() => {});
         }
       } else {
-        await api(invite ? 'invite' : 'login', 'POST', { ...Object.fromEntries(data), ...(invite ? { token: invite } : {}) });
+        await api(invite ? 'invite' : 'login', 'POST', { ...Object.fromEntries(data), remember, ...(invite ? { token: invite } : {}) });
       }
       if (invite) history.replaceState(null, '', '/');
       onDone();
@@ -57,9 +58,13 @@ export function Login({ invite, linkType = 'invite', online, onDone }: {
       {!invite && <Field id="login-username" label="Nome de usuário" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={40} error={action.error}/>}
       <Field label={invite && !passwordSaved ? 'Nova senha' : 'Senha'} name="password" autoComplete={invite && !passwordSaved ? 'new-password' : 'current-password'}
         id="login-password" type="password" minLength={invite ? 12 : undefined} maxLength={128} required error={action.error}/>
-      {!invite && <p className="muted">Você pode salvar a senha no gerenciador de senhas do navegador.</p>}
+      <div className="remember-session">
+        <div className="checks"><label><input name="remember" type="checkbox" aria-describedby="remember-session-help"/>Manter minha sessão neste dispositivo</label></div>
+        <p id="remember-session-help" className="muted">Continue conectado por até 30 dias. Marque apenas em um dispositivo de confiança.</p>
+      </div>
       <FormStatus action={action}/>
       <button className="primary" disabled={action.pending}><LogIn size={17}/>{action.pending ? 'Aguarde…' : invite && !passwordSaved ? 'Salvar senha e entrar' : 'Entrar'}</button>
+      {invite && <a className="secondary" href="/">Voltar para o login</a>}
     </form>
   </main>;
 }

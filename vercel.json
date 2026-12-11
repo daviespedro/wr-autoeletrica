@@ -4,6 +4,7 @@
     { "path": "/api/keep-alive", "schedule": "0 11 * * *" }
   ],
   "rewrites": [
+    { "source": "/api/:wr_path((?!keep-alive$|dispatch$).+)", "destination": "/api/dispatch?__wr_path=:wr_path" },
     { "source": "/((?!api(?:/|$)|assets/|favicon.png).*)", "destination": "/index.html" }
   ]
 }

@@ -104,6 +104,7 @@ h3 { font-size: 17px; font-weight: 700; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 18px; background: radial-gradient(ellipse at 50% 7%,#2c1119,transparent 55%); }
 .login .panel { width: min(100%,430px); padding: clamp(20px,5vw,32px); }
 .login h1 { font-size: 30px; }
+.remember-session { display: grid; gap: 4px; }
 .document { background: white; color: #171719; padding: clamp(14px,4vw,35px); border-radius: 12px; overflow-wrap: anywhere; }
 .document .muted, .document thead th { color: #505057; }
 .document td, .document th { border-color: #ccc; }

@@ -18,6 +18,7 @@ export const permissionLabels = {
 export const ownerPermissions = Object.keys(permissionLabels).filter(permission => !permission.startsWith('fiscal.'));
 export const fiscalPermissions = ['fiscal.read', 'fiscal.write', 'communication.write'];
 const sessionTime = 8 * 60 * 60 * 1000;
+const rememberedSessionTime = 30 * 24 * 60 * 60 * 1000;
 const inviteTime = 24 * 60 * 60 * 1000;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const token = () => randomBytes(32).toString('hex');
@@ -67,11 +68,13 @@ export const publicUser = user => user && ({
 function cookie(raw, age, secure) {
   return `wr_session=${raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${secure ? '; Secure' : ''}`;
 }
-async function startSession(db, userId, secure) {
+async function startSession(db, userId, secure, remember = false) {
   const raw = token();
-  (await db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now()));
-  (await db.prepare('INSERT INTO sessions(token,userId,expires) VALUES (?,?,?)').run(digest(raw), userId, Date.now() + sessionTime));
-  return cookie(raw, sessionTime / 1000, secure);
+  const now = Date.now();
+  const duration = remember === true ? rememberedSessionTime : sessionTime;
+  (await db.prepare('DELETE FROM sessions WHERE expires<=?').run(now));
+  (await db.prepare('INSERT INTO sessions(token,userId,expires) VALUES (?,?,?)').run(digest(raw), userId, now + duration));
+  return cookie(raw, duration / 1000, secure);
 }
 export async function login(db, body, ip, secure) {
   const username = usernameOf(body.username);
@@ -91,7 +94,7 @@ export async function login(db, body, ip, secure) {
     check(verifyPassword(pass, user?.password) && user?.active, 'Usuário ou senha inválidos.', 'password', 401);
   }
   (await clearLimit(db, account));
-  return (await startSession(db, user.id, secure));
+  return (await startSession(db, user.id, secure, body.remember));
 }
 export async function loginSupabase(db, body, ip, secure) {
   check(db.cloud, 'O login online não está configurado.', undefined, 503);
@@ -101,7 +104,7 @@ export async function loginSupabase(db, body, ip, secure) {
   check(!result.error && result.data.user?.id, 'Sessão do Supabase inválida.', undefined, 401);
   const user = await db.prepare('SELECT id,active FROM users WHERE authId=?').get(result.data.user.id);
   check(user?.active, 'Esta conta não foi autorizada para a WR.', undefined, 403);
-  return startSession(db, user.id, secure);
+  return startSession(db, user.id, secure, body.remember);
 }
 export async function logout(db, user, secure) {
   if (user) (await db.prepare('DELETE FROM sessions WHERE token=?').run(user.token));
@@ -163,7 +166,7 @@ export async function acceptInvite(db, body, ip, secure) {
     check(row, 'Convite inválido ou expirado.', 'token', 401);
     (await setPassword(db, row.userId, hash));
     (await audit(db, row.userId, 'users.set-password', row.userId));
-    return (await startSession(db, row.userId, secure));
+    return (await startSession(db, row.userId, secure, body.remember));
   }));
 }
 export async function invite(db, userId, actor) {
