@@ -56,6 +56,31 @@ export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind;
     </div>
   </>;
 }
+function PhoneField({ name, label, value = '', error }: {
+  name: 'phone' | 'otherPhone'; label: string; value?: string; error?: Error;
+}) {
+  return <Field name={name} label={label} type="tel" autoComplete="tel-national"
+    defaultValue={phoneLabel(value)} error={error} onChange={event => {
+      const input = event.currentTarget;
+      input.value = phoneLabel(input.value.replace(/^[\s(]*\+\s*55/, ''));
+    }}/>;
+}
+
+function TaxIdField({ kind, value, error, required }: {
+  kind: string; value?: string; error?: Error; required?: boolean;
+}) {
+  const cpf = kind === 'PF';
+  const length = cpf ? 11 : 14;
+  return <Field name="taxId" label={cpf ? 'CPF' : 'CNPJ'} defaultValue={documentLabel(value)}
+    inputMode={cpf ? 'numeric' : 'text'} autoCapitalize="characters" spellCheck={false} required={required} error={error}
+    onChange={event => {
+      const input = event.currentTarget;
+      const raw = cpf ? input.value.replace(/\D/g, '').slice(0, length) : input.value.toUpperCase().replace(/[^0-9A-Z]/g, '');
+      const document = cpf ? raw : raw.slice(0, 12) + raw.slice(12).replace(/\D/g, '').slice(0, 2);
+      input.value = document.length === length ? documentLabel(document) : document;
+    }}/>;
+}
+
 function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: SessionUser; row?: CatalogRecord; onSaved: (record: CatalogRecord) => void }) {
   const action = useAction();
   const person = row && 'personType' in row ? row : undefined;
@@ -87,9 +112,9 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
           <Field name="description" label="Descrição" defaultValue={piece?.description} error={action.error} multiline/>
         </> : <>
           <Field name="personType" label="Tipo de pessoa" defaultValue={type} options={[option('PF','Pessoa física'),option('PJ','Pessoa jurídica')]} onChange={event => setType(event.target.value)} error={action.error}/>
-          <Field name="taxId" label={type === 'PF' ? 'CPF' : 'CNPJ'} defaultValue={documentLabel(person?.taxId)} error={action.error} maxLength={24}/>
-          <Field name="phone" label="Telefone principal" defaultValue={phoneLabel(person?.phone ?? '')} error={action.error} type="tel"/>
-          <Field name="otherPhone" label="Telefone alternativo" defaultValue={phoneLabel(person?.otherPhone ?? '')} error={action.error} type="tel"/>
+          <TaxIdField key={type} kind={type} value={person?.personType === type ? person.taxId : undefined} error={action.error}/>
+          <PhoneField name="phone" label="Telefone principal" value={person?.phone} error={action.error}/>
+          <PhoneField name="otherPhone" label="Telefone alternativo" value={person?.otherPhone} error={action.error}/>
           <Field name="email" label="E-mail" defaultValue={person?.email} error={action.error} type="email"/>
           <Field name="address" label="Endereço" defaultValue={person?.address} error={action.error} maxLength={500}/>
           <Field name="notes" label="Observações" defaultValue={person?.notes} error={action.error} multiline/>
@@ -145,9 +170,9 @@ export function CompanyPage({ user, onSave }: { user: SessionUser; onSave: () =>
     })}>
       <fieldset className="form-grid" disabled={!writable || action.pending}>
         <Field label="Nome da empresa" name="name" required defaultValue={result.data.name} error={action.error}/>
-        <Field label="CNPJ" name="taxId" required defaultValue={documentLabel(result.data.taxId)} error={action.error}/>
+        <TaxIdField kind="PJ" value={result.data.taxId} required error={action.error}/>
         <Field label="Endereço" name="address" defaultValue={result.data.address} error={action.error}/>
-        <Field label="Telefone" name="phone" defaultValue={phoneLabel(result.data.phone)} error={action.error} type="tel"/>
+        <PhoneField name="phone" label="Telefone" value={result.data.phone} error={action.error}/>
         <Field label="E-mail" name="email" defaultValue={result.data.email} error={action.error} type="email"/>
       </fieldset>
       <FormStatus action={action}/>{writable && <div><button className="primary" disabled={action.pending}>Salvar empresa</button></div>}

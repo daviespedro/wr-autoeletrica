@@ -77,6 +77,17 @@ test('cadastros persistem após reinício e validam CPF e CNPJ', async () => {
     const { manager, managerCookie } = await users(app);
     assert.equal((await manager('clients','POST',{ name:'Inválido', personType:'PF', taxId:'11111111111' })).status, 422);
     assert.equal((await manager('suppliers','POST',{ name:'Inválido', personType:'PJ', taxId:'11222333000190' })).status, 422);
+    const oversized = [
+      ['clients', { personType:'PF', taxId:'529982247251' }, 'taxId'],
+      ['suppliers', { personType:'PJ', taxId:'112223330001811' }, 'taxId'],
+      ['clients', { personType:'PF', phone:'119999900001' }, 'phone'],
+      ['suppliers', { personType:'PJ', otherPhone:'119999900001' }, 'otherPhone']
+    ];
+    for (const [path, fields, field] of oversized) {
+      const rejected = await manager(path,'POST',{ name:'Inválido', ...fields });
+      assert.equal(rejected.status,422);
+      assert.equal(rejected.body.field,field);
+    }
     const co = await ok(manager, 'company');
     await ok(manager, 'company', 'PUT', { ...co, name: 'Oficina sintética editada', taxId: '12.ABC.345/01DE-35' });
     const { client } = await personas(manager);
