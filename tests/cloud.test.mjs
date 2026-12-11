@@ -113,12 +113,16 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal((await call('quotes/'+created.id,'PUT',{...quote,desconto_percentual:10001,version:1},manager.cookie)).status,422);
     await staff('quotes/'+created.id,'PUT',{...quote,status:'enviado',version:1});
     assert.equal((await call('quotes/'+created.id,'PUT',{...quote,version:1},manager.cookie)).status,409);
-    await staff('quotes/'+created.id,'PUT',{...quote,desconto_percentual:1250,version:2});
+    assert.equal((await call('quotes/'+created.id,'PUT',{...quote,resultado:'inválido',version:2},manager.cookie)).status,422);
+    await staff('quotes/'+created.id,'PUT',{...quote,desconto_percentual:1250,resultado:'aprovado',version:2});
     const discounted = await staff('quotes/'+created.id);
     assert.equal(discounted.status,'enviado');
     assert.equal(discounted.desconto_percentual,1250);
     assert.equal(discounted.desconto,750);
     assert.equal(discounted.valor_total,5250);
+    assert.equal(discounted.resultado,'aprovado');
+    await staff('quotes/'+created.id,'PUT',{...quote,desconto_percentual:1250,resultado:'negado',version:3});
+    assert.equal((await staff('quotes?q=ABC1D23')).rows[0].resultado,'negado');
     const restricted = await fiscal('quotes/'+created.id);
     assert.equal(Object.hasOwn(restricted,'items'),false);
     const original = Buffer.from('<nota><descricao>' + 'amostra '.repeat(200) + '</descricao></nota>');
@@ -140,9 +144,10 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     try {
       const cloudDest = postgresConnection(destination, cloud);
       await importBackup(cloudDest, backup);
-      const restoredQuote = await cloudDest.prepare('SELECT valor_total,desconto_percentual FROM orcamentos WHERE id=?').get(created.id);
+      const restoredQuote = await cloudDest.prepare('SELECT valor_total,desconto_percentual,resultado FROM orcamentos WHERE id=?').get(created.id);
       assert.equal(restoredQuote.valor_total,5250);
       assert.equal(restoredQuote.desconto_percentual,1250);
+      assert.equal(restoredQuote.resultado,'negado');
       assert.equal((await cloudDest.prepare('SELECT count(*) AS count FROM users WHERE authId IS NOT NULL').get()).count,0);
       const next = await cloudDest.prepare('INSERT INTO clients(name,personType,phone,otherPhone,email,address,notes,createdAt,updatedAt) VALUES (?,?,?,?,?,?,?,?,?)')
         .run('Segundo cliente','PF','','','','','',now(),now());
@@ -151,6 +156,7 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
 
     const legacyBackup = structuredClone(backup);
     delete legacyBackup.records.orcamentos[0].desconto_percentual;
+    delete legacyBackup.records.orcamentos[0].resultado;
     await importBackup(sqlite, legacyBackup);
     assert.deepEqual(Buffer.from(sqlite.prepare('SELECT contents FROM documents').get().contents),original);
     assert.equal(sqlite.prepare('SELECT valor_total FROM orcamentos').get().valor_total,5250);

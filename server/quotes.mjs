@@ -73,7 +73,7 @@ export async function listQuotes(db, user, query) {
     ORDER BY o.created_at DESC,o.numero DESC LIMIT ? OFFSET ?`).all(match, match, match, limit + 1, offset);
   const visible = rows.slice(0,limit);
   return { rows: has(user,'services.read') ? visible : visible.map(row => ({
-    id:row.id, numero:row.numero, status:row.status, placa:row.placa, modelo:row.modelo, clientName:row.clientName
+    id:row.id, numero:row.numero, status:row.status, resultado:row.resultado, placa:row.placa, modelo:row.modelo, clientName:row.clientName
   })), more: rows.length > limit };
 }
 export async function getQuote(db, user, quoteId) {
@@ -112,12 +112,13 @@ export async function saveQuote(db, user, quoteId, body) {
   return withTransaction(db, async () => {
     const old = quoteId ? found(await db.prepare('SELECT * FROM orcamentos WHERE id=?').get(quoteId)) : undefined;
     const status = pick(body.status ?? old?.status ?? 'rascunho', Object.keys(statuses), 'status');
+    const result = body.resultado == null ? old?.resultado ?? null : pick(body.resultado, ['pendente','aprovado','negado'], 'resultado');
     const requireDetails = !['rascunho','cancelado'].includes(status);
     const description = str(body.descricao_problema, 'descricao_problema', { max: 4000, required: requireDetails });
     if (requireDetails) check(items.length, 'Inclua ao menos um item.', 'items');
     await activeEntity(db, 'clients', client, 'cliente_id');
     check(await db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(vehicle, client), 'Selecione um veículo deste cliente.', 'veiculo_id');
-    const values = [client, vehicle, status, description, discount, percentage, subtotal - discount, notes, user.id, now()];
+    const values = [client, vehicle, status, result, description, discount, percentage, subtotal - discount, notes, user.id, now()];
     if (old) {
       version(old, body.version);
       check(statuses[old.status].includes(status) || (old.status === status && !['concluido','cancelado'].includes(status)),
@@ -126,15 +127,15 @@ export async function saveQuote(db, user, quoteId, body) {
         check(!await db.prepare('SELECT id FROM documents WHERE orcamento_id=? LIMIT 1').get(quoteId),
           'O orçamento já tem documentos vinculados ao cliente.', 'cliente_id', 409);
       }
-      await db.prepare(`UPDATE orcamentos SET cliente_id=?,veiculo_id=?,status=?,descricao_problema=?,desconto=?,desconto_percentual=?,valor_total=?,
+      await db.prepare(`UPDATE orcamentos SET cliente_id=?,veiculo_id=?,status=?,resultado=?,descricao_problema=?,desconto=?,desconto_percentual=?,valor_total=?,
         observacoes=?,updated_by=?,updated_at=?,version=version+1 WHERE id=?`).run(...values, quoteId);
       await db.prepare('DELETE FROM orcamento_itens WHERE orcamento_id=?').run(quoteId);
     } else {
       check(status === 'rascunho', 'O orçamento começa em rascunho.', 'status');
       quoteId = randomUUID();
       const { numero } = await db.prepare('SELECT coalesce(max(numero),0)+1 AS numero FROM orcamentos').get();
-      await db.prepare(`INSERT INTO orcamentos(cliente_id,veiculo_id,status,descricao_problema,desconto,desconto_percentual,valor_total,
-        observacoes,updated_by,updated_at,id,numero,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      await db.prepare(`INSERT INTO orcamentos(cliente_id,veiculo_id,status,resultado,descricao_problema,desconto,desconto_percentual,valor_total,
+        observacoes,updated_by,updated_at,id,numero,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(...values, quoteId, numero, user.id, now());
     }
     const statement = db.prepare(`INSERT INTO orcamento_itens(id,orcamento_id,tipo,descricao,quantidade,valor_unitario,subtotal,created_at,posicao)

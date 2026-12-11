@@ -9,13 +9,16 @@ import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Picker, Sear
 
 type Vehicle = { id:string; cliente_id:number; clientName:string; placa:string; modelo:string; marca:string; ano:number|null; cor:string; version:number };
 type Item = { id?:string; tipo:'peca'|'servico'; descricao:string; quantidade:number; valor_unitario:number; subtotal?:number };
+type QuoteResult = 'pendente' | 'aprovado' | 'negado';
 type Quote = {
   id:string; numero:number; cliente_id:number; clientName:string; veiculo_id:string; placa:string; modelo:string;
-  status:string; descricao_problema:string; desconto:number; desconto_percentual:number|null;
+  status:string; resultado:QuoteResult|null; descricao_problema:string; desconto:number; desconto_percentual:number|null;
   valor_total:number; observacoes:string; updated_at:string; version:number;
   items:Item[]; attachments:{id:number; filename:string; category:string; pending_delete:number}[];
 };
 const categories = ['Nota fiscal','Boleto','Outro'];
+const resultLabels: Record<QuoteResult, string> = { pendente:'Sem resposta', aprovado:'Aprovado', negado:'Negado' };
+const quoteResult = (quote?: Quote): QuoteResult => quote?.resultado ?? (quote?.status === 'aprovado' ? 'aprovado' : 'pendente');
 
 export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:SessionUser}) {
   const quotes = mode === 'quotes';
@@ -32,7 +35,7 @@ export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:Ses
       {rows.map(row => <div key={row.id} className="record">
           <div><strong>{'numero' in row ? '#' + row.numero + ' · ' : ''}{row.placa} · {row.modelo}</strong>
             <p>{row.clientName}{'numero' in row && <>
-              {row.status === 'cancelado' && ' · Cancelado'}
+              {row.status === 'cancelado' ? ' · Cancelado' : quoteResult(row) !== 'pendente' && ' · ' + resultLabels[quoteResult(row)]}
               {typeof row.valor_total === 'number' && ' · ' + currency(row.valor_total)}
             </>}</p></div>
           <Link className="secondary" to={root + '/' + row.id}>{quotes ? 'Abrir orçamento' : 'Abrir cadastro'}</Link>
@@ -175,6 +178,8 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
       <Picker type="clients" name="cliente_id" label="Cliente" error={action.error} required onSelect={value => setClient(value?.id)}
         selected={quote ? {id:quote.cliente_id,name:quote.clientName} : null}/>
       {client && <VehiclePicker key={client} client={client} current={quote?.cliente_id === client ? quote : undefined} error={action.error}/>}
+      {quote?.status !== 'cancelado' && <Field name="resultado" label="Resposta do cliente" defaultValue={quoteResult(quote)}
+        options={Object.entries(resultLabels).map(([value, label]) => option(value,label))} error={action.error}/>}
       <Field name="descricao_problema" label="Descrição do problema" multiline defaultValue={quote?.descricao_problema} error={action.error}/>
       <Field name="observacoes" label="Observações" multiline defaultValue={quote?.observacoes} error={action.error}/>
     </fieldset>
