@@ -3,7 +3,7 @@ import logo from '../wr-logo.png';
 import { KeyRound, LogIn, UserPlus } from 'lucide-react';
 import { ApiError, api, can, useQuery } from '../lib/api';
 import type { SessionUser } from '../lib/api';
-import { Empty, Field, FormStatus, Heading, Load, Pager, SearchBar, useAction, useList } from '../components/ui';
+import { Empty, Field, FormStatus, Heading, Load, Notice, Pager, SearchBar, useAction, useList } from '../components/ui';
 
 const workshopName = 'WR Autoelétrica e Mecânica';
 export function Brand({ name = workshopName, decorative = false }: { name?: string; decorative?: boolean }) {
@@ -91,10 +91,12 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
   const result = useQuery<{ rows: UserRecord[]; labels: Record<string,string>; more: boolean }>('users?' + list.query);
   const [selected, setSelected] = useState<number | 'new'>();
   const [invite, setInvite] = useState('');
+  const [success, setSuccess] = useState('');
   const writable = can(user, 'users.write');
   const current = result.data?.rows.find(row => row.id === selected);
   return <><Heading title="Usuários"/><div className="stack">
-    {writable && !user.cloud && <div><button className="primary" onClick={() => { setInvite(''); setSelected('new'); }}><UserPlus size={17}/>Criar usuário</button></div>}
+    <Notice>{success}</Notice>
+    {writable && !user.cloud && <div><button className="primary" onClick={() => { setSuccess(''); setInvite(''); setSelected('new'); }}><UserPlus size={17}/>Criar usuário</button></div>}
     {invite && <section className="panel stack">
       <h2>Convite individual</h2><p className="muted">Compartilhe por um canal privado. O link expira em 24 horas e pode ser usado uma vez.</p>
       <Field label="Link do convite" value={invite} readOnly onFocus={event => event.target.select()}/>
@@ -102,15 +104,16 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
     </section>}
     <Load {...result} retry={result.reload}>
       {writable && result.data && (selected === 'new' || current) && <UserForm key={String(selected) + current?.version} currentUserId={user.id} cloud={user.cloud} selected={current} labels={result.data.labels}
-        onClose={() => setSelected(undefined)} onSave={(token, id) => {
+        onClose={() => setSelected(undefined)} onSave={(token, id, message) => {
           if (token) setInvite(location.origin + '/#convite=' + token);
+          setSuccess(message);
           setSelected(undefined); result.reload();
           if (id === user.id) refreshSession();
         }}/>}
       <section className="panel stack"><h2>Contas internas</h2><SearchBar onSubmit={list.apply} placeholder="Nome ou usuário"/>
         {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => <div className="record" key={row.id}>
           <div><strong>{row.name}</strong><p>{row.username} · {row.active ? 'Ativo' : 'Desativado'}{row.owner ? ' · Gestor' : ''}</p></div>
-          {writable && <button className="secondary" onClick={() => { setInvite(''); setSelected(row.id); }}>Editar acesso</button>}
+          {writable && <button className="secondary" onClick={() => { setSuccess(''); setInvite(''); setSelected(row.id); }}>Editar acesso</button>}
         </div>)}
         <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
       </section>
@@ -118,13 +121,13 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
   </div></>;
 }
 function UserForm({ selected, labels, onClose, onSave, currentUserId, cloud }: { cloud?: boolean; currentUserId: number; selected?: UserRecord; labels: Record<string,string>;
-  onClose: () => void; onSave: (token?: string, id?: number) => void }) {
+  onClose: () => void; onSave: (token: string | undefined, id: number | undefined, message: string) => void }) {
   const action = useAction();
   return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
     const reply = await api<{ id: number; token?: string }>(selected ? 'users/' + selected.id : 'users', selected ? 'PUT' : 'POST',
       { username: data.get('username'), name: data.get('name'), active: selected ? Boolean(selected.active) : true,
         permissions: data.getAll('permissions'), version: selected?.version });
-    onSave(reply.token, reply.id);
+    onSave(reply.token, reply.id, 'Usuário salvo com sucesso.');
   })}>
     <h2>{selected ? 'Editar acesso' : 'Novo usuário'}</h2>
     <fieldset className="form-grid" disabled={action.pending}>
@@ -148,14 +151,14 @@ function UserForm({ selected, labels, onClose, onSave, currentUserId, cloud }: {
           const reply = await api<{ id: number }>('users/' + selected.id, 'PUT', {
             username: selected.username, name: selected.name, active: !selected.active, permissions: selected.permissions, version: selected.version
           });
-          onSave(undefined, reply.id);
+          onSave(undefined, reply.id, selected.active ? 'Usuário desativado com sucesso.' : 'Usuário reativado com sucesso.');
         });
       }}>{selected.active ? 'Desativar conta' : 'Reativar conta'}</button>}
       {!cloud && selected?.active === 1 && selected.id !== currentUserId && <button type="button" className="secondary danger" disabled={action.pending} onClick={() => {
         if (!window.confirm('Gerar um novo convite invalida a senha atual e encerra as sessões desta conta. Continuar?')) return;
         void action.run(async () => {
           const reply = await api<{ token: string }>('users/' + selected.id + '/reset', 'POST');
-          onSave(reply.token);
+          onSave(reply.token, undefined, 'Novo convite gerado com sucesso.');
         });
       }}>Redefinir senha por convite</button>}
     </div>

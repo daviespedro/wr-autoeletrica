@@ -25,7 +25,7 @@ export function Services({ user }: { user: SessionUser }) {
     </section>
   </div></>;
 }
-export function ServicePage({ id, printable, user, navigate }: { id?: number; printable?: boolean; user: SessionUser; navigate: (to: string) => void }) {
+export function ServicePage({ id, printable, user, navigate }: { id?: number; printable?: boolean; user: SessionUser; navigate: (to: string, message?: string) => void }) {
   const result = useQuery<Service>(id ? 'services/' + id : null);
   const row = result.data;
   const [dirty, setDirty] = useState(false);
@@ -48,7 +48,11 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
             {row.cancelReason && row.canceledAt && <p className="muted">Cancelado em {showTime(row.canceledAt)}. Motivo: {row.cancelReason}</p>}
             {row.status === 'concluído' && can(user,'communication.write') && <Whatsapp client={row.clientId} event="serviço concluído" serviceId={row.id}/>}
           </div>}
-          {writable && (!id || row?.status === 'rascunho') && <ServiceForm key={row?.version} row={row} onChange={() => setDirty(true)} onSaved={saved => { setDirty(false); if (id) result.reload(); else navigate('/servicos/' + saved.id); }}/>}
+          {writable && (!id || row?.status === 'rascunho') && <ServiceForm key={row?.version} row={row} onChange={() => setDirty(true)} onSaved={saved => {
+            setDirty(false);
+            navigate('/servicos/' + saved.id, 'Serviço salvo com sucesso.');
+            if (id) result.reload();
+          }}/>}
           {writable && row && row.status !== 'cancelado' && <ServiceActions key={row.version} row={row} reload={result.reload} dirty={dirty}/>}
         </>}
       </Load>
@@ -68,7 +72,7 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
       }))
     };
     onSaved(await api<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', draft));
-  })}>
+  }, '')}>
     <h2>{row ? 'Editar rascunho' : 'Dados do atendimento'}</h2>
     <div className="form-grid">
       <Picker onSelect={onChange} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>

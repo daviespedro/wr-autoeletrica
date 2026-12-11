@@ -47,7 +47,7 @@ export function ReceiptPage({ id, serviceId, mode, user, navigate }: { id?: numb
     </div>
     <Load {...result} retry={result.reload}>
       {!id || (mode === 'editar' && row?.status === 'rascunho') ?
-        <Load {...service} retry={service.reload}><ReceiptForm row={row} service={service.data} onSaved={saved => navigate('/recibos/' + saved.id, 'Rascunho salvo.')}/></Load> :
+        <Load {...service} retry={service.reload}><ReceiptForm row={row} service={service.data} onSaved={saved => navigate('/recibos/' + saved.id, 'Rascunho do recibo salvo com sucesso.')}/></Load> :
         row && (printable ? <ReceiptPrint row={row}/> : <>
           <section className="panel stack">
             <div className="toolbar"><h2>{row.snapshot?.client.name ?? row.clientName}</h2><strong>{row.status}</strong></div>

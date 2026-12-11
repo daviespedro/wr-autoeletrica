@@ -102,7 +102,9 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal((await call('cash','GET',null,manager.cookie)).body.field,'reauth');
     await staff('cash/unlock','POST',{password});
     const client = await staff('clients','POST',{name:'Cliente Exemplo',personType:'PF'});
-    const vehicle = await staff('vehicles','POST',{cliente_id:client.id,placa:'ABC1D23',modelo:'Modelo Exemplo'});
+    const vehicle = await staff('vehicles','POST',{cliente_id:client.id,placa:'abc1d23',modelo:'Modelo Exemplo'});
+    assert.equal(vehicle.placa,'ABC1D23');
+    assert.equal(vehicle.ano,null);
     const quote = {cliente_id:client.id,veiculo_id:vehicle.id,status:'rascunho',descricao_problema:'Teste de alternador',desconto:100,
       items:[{tipo:'servico',descricao:'Revisão',quantidade:1500,valor_unitario:4000}]};
     const created = await staff('quotes','POST',quote);

@@ -38,7 +38,7 @@ export function Catalog({ kind, user }: { kind: CatalogKind; user: SessionUser }
   </>;
 }
 
-export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind; id?: number; user: SessionUser; navigate: (to: string) => void }) {
+export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind; id?: number; user: SessionUser; navigate: (to: string, message?: string) => void }) {
   const result = useQuery<CatalogRecord>(id ? kind + '/' + id : null);
   const { path, singular } = catalogs[kind];
   const title = id ? result.data?.name ?? 'Cadastro' : 'Cadastrar ' + singular;
@@ -47,9 +47,9 @@ export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind;
     <div className="stack">
       <div><Link className="secondary" to={path}>Voltar para {catalogs[kind].title.toLowerCase()}</Link></div>
       <Load {...result} retry={result.reload}>
-        {(!id || result.data) && <CatalogForm key={result.data?.version} kind={kind} user={user} row={result.data} onSaved={record => {
-          if (!id) navigate(path + '/' + record.id);
-          else result.reload();
+        {(!id || result.data) && <CatalogForm key={result.data?.version} kind={kind} user={user} row={result.data} onSaved={(record, message) => {
+          navigate(path + '/' + record.id, message);
+          if (id) result.reload();
         }}/>}
         {kind === 'clients' && id && result.data && <History client={result.data as Person} user={user}/>}
       </Load>
@@ -81,7 +81,7 @@ function TaxIdField({ kind, value, error, required }: {
     }}/>;
 }
 
-function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: SessionUser; row?: CatalogRecord; onSaved: (record: CatalogRecord) => void }) {
+function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: SessionUser; row?: CatalogRecord; onSaved: (record: CatalogRecord, message: string) => void }) {
   const action = useAction();
   const person = row && 'personType' in row ? row : undefined;
   const piece = row && 'price' in row ? row : undefined;
@@ -93,14 +93,18 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
       <h2>{row?.archived ? 'Cadastro arquivado' : 'Dados cadastrais'}</h2>
       {row && writable && <button className="secondary" disabled={action.pending} onClick={() => {
         if (!row.archived && !window.confirm('Arquivar este cadastro? O histórico continuará disponível.')) return;
-        void action.run(async () => onSaved(await api<CatalogRecord>(kind + '/' + row.id + '/archive', 'POST', { version: row.version, archived: !row.archived })));
+        void action.run(async () => onSaved(
+          await api<CatalogRecord>(kind + '/' + row.id + '/archive', 'POST', { version: row.version, archived: !row.archived }),
+          row.archived ? 'Cadastro reativado com sucesso.' : 'Cadastro arquivado com sucesso.'
+        ));
       }}>{row.archived ? 'Reativar' : 'Arquivar'}</button>}
     </div>
     <form className="stack" onSubmit={event => action.submit(event, async data => {
       const values = Object.fromEntries(data);
       const body = kind === 'parts' ? { ...values, price: moneyValue(data.get('price'), 'price'), cost: moneyValue(data.get('cost'), 'cost', true) } : values;
-      onSaved(await api<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version }));
-    })}>
+      const saved = await api<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version });
+      onSaved(saved, { clients:'Cliente salvo com sucesso.', suppliers:'Fornecedor salvo com sucesso.', parts:'Peça salva com sucesso.' }[kind]);
+    }, '')}>
       <fieldset disabled={readOnly || action.pending} className="form-grid">
         <Field name="name" label="Nome ou razão social" defaultValue={row?.name} error={action.error} required/>
         {kind === 'parts' ? <>
@@ -167,7 +171,7 @@ export function CompanyPage({ user, onSave }: { user: SessionUser; onSave: () =>
     <Load {...result} retry={result.reload}>{result.data && <form className="stack" key={result.data.version} onSubmit={event => action.submit(event, async data => {
       await api('company', 'PUT', { ...Object.fromEntries(data), version: result.data?.version });
       onSave(); result.reload();
-    })}>
+    }, 'Empresa salva com sucesso.')}>
       <fieldset className="form-grid" disabled={!writable || action.pending}>
         <Field label="Nome da empresa" name="name" required defaultValue={result.data.name} error={action.error}/>
         <TaxIdField kind="PJ" value={result.data.taxId} required error={action.error}/>

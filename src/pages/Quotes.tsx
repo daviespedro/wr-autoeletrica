@@ -46,7 +46,7 @@ export function WorkshopList({ mode, user }: {mode:'quotes'|'vehicles'; user:Ses
   </div></>;
 }
 
-export function VehiclePage({ id, user, navigate }: {id?:string; user:SessionUser; navigate:(to:string)=>void}) {
+export function VehiclePage({ id, user, navigate }: {id?:string; user:SessionUser; navigate:(to:string, message?:string)=>void}) {
   const result = useQuery<Vehicle>(id ? 'vehicles/'+id : null);
   const action = useAction();
   const vehicle = result.data;
@@ -57,14 +57,19 @@ export function VehiclePage({ id, user, navigate }: {id?:string; user:SessionUse
           const { id: savedId } = await api<{id:string}>(id ? 'vehicles/'+id : 'vehicles', id ? 'PUT' : 'POST', {
             ...Object.fromEntries(data), ano: data.get('ano') ? Number(data.get('ano')) : null, version:vehicle?.version
           });
-          if (id) result.reload(); else navigate('/veiculos/'+savedId);
-        })}>
+          navigate('/veiculos/'+savedId, 'Veículo salvo com sucesso.');
+          if (id) result.reload();
+        }, '')}>
           <fieldset className="form-grid" disabled={!can(user,'services.write') || action.pending}>
             <Picker type="clients" name="cliente_id" label="Cliente" required selected={vehicle ? {id:vehicle.cliente_id,name:vehicle.clientName} : null} error={action.error}/>
-            <Field name="placa" label="Placa" defaultValue={vehicle?.placa} maxLength={9} required error={action.error}/>
+            <Field name="placa" label="Placa" defaultValue={vehicle?.placa} maxLength={9} required error={action.error}
+              autoCapitalize="characters" spellCheck={false} onChange={event => {
+                const input = event.currentTarget;
+                input.value = input.value.toUpperCase();
+              }}/>
             <Field name="modelo" label="Modelo" defaultValue={vehicle?.modelo} required error={action.error}/>
             <Field name="marca" label="Marca" defaultValue={vehicle?.marca} error={action.error}/>
-            <Field name="ano" label="Ano" type="number" min={1900} max={2100} defaultValue={vehicle?.ano ?? ''} error={action.error}/>
+            <Field name="ano" label="Ano (opcional)" type="number" min={1900} max={2100} defaultValue={vehicle?.ano ?? ''} error={action.error}/>
             <Field name="cor" label="Cor" defaultValue={vehicle?.cor} error={action.error}/>
           </fieldset>
           <FormStatus action={action}/>
@@ -89,7 +94,10 @@ export function QuotePage({ id, user, companyName, printable, navigate }: {
       <Load {...result} retry={result.reload}>{null}</Load>
       {printable ? quote && <PrintedQuote quote={quote} company={company.data ?? { name:companyName }}/> : <>
         {(!id || quote) && can(user,'services.read') && <QuoteForm key={quote?.version} quote={quote} user={user}
-          saved={savedId => id ? result.reload() : navigate('/orcamentos/'+savedId,'Orçamento salvo.')}/>}
+          saved={savedId => {
+            navigate('/orcamentos/'+savedId, 'Orçamento salvo com sucesso.');
+            if (id) result.reload();
+          }}/>}
         {quote && can(user,'fiscal.read') && <QuoteAttachments quote={quote} user={user} reload={result.reload}/>}
       </>}
     </div></>;
@@ -128,6 +136,10 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
   const [itemRows, setItemRows] = useState(() => (quote?.items ?? []).map(value => ({ key:crypto.randomUUID(), value })));
   const writable = can(user,'services.write') && (!quote || Boolean(transitions[quote.status]));
   const status = quote?.status ?? 'rascunho';
+  function addItem(tipo: Item['tipo']) {
+    setDirty(true);
+    setItemRows(rows => [...rows, { key:crypto.randomUUID(), value:{ tipo, descricao:'', quantidade:1000, valor_unitario:0 } }]);
+  }
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
@@ -135,8 +147,8 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
   return <form className="panel stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
-    const items = itemRows.map(({key}) => ({
-      tipo:data.get('kind-'+key), descricao:data.get('text-'+key),
+    const items = itemRows.map(({key,value}) => ({
+      tipo:value.tipo, descricao:data.get('text-'+key),
       quantidade:Math.round(Number(String(data.get('qty-'+key)).replace(',','.')) * 1000),
       valor_unitario:moneyValue(data.get('price-'+key),'items')
     }));
@@ -145,7 +157,7 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
     });
     setDirty(false);
     saved(row.id);
-  })}>
+  }, '')}>
     {quote && <p className="muted">Última alteração em {showTime(quote.updated_at)} · Total registrado {currency(quote.valor_total)}</p>}
     <fieldset disabled={!writable || action.pending} className="form-grid">
       <Picker type="clients" name="cliente_id" label="Cliente" error={action.error} required onSelect={value => setClient(value?.id)}
@@ -156,28 +168,34 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
       <Field name="descricao_problema" label="Descrição do problema" multiline defaultValue={quote?.descricao_problema} error={action.error}/>
       <Field name="observacoes" label="Observações" multiline defaultValue={quote?.observacoes} error={action.error}/>
     </fieldset>
-    <div className="toolbar"><h2>Itens do orçamento</h2>{writable && <button className="secondary" type="button" disabled={action.pending} onClick={() => {
-      setDirty(true);
-      setItemRows(rows=>[...rows,{key:crypto.randomUUID(),value:{tipo:'peca',descricao:'',quantidade:1000,valor_unitario:0}}]);
-    }}><Plus size={16}/>Adicionar item</button>}</div>
+    <div className="toolbar"><h2>Itens do orçamento</h2>{writable && <div className="actions">
+      <button className="secondary" type="button" disabled={action.pending || itemRows.length >= 100} onClick={() => addItem('peca')}><Plus size={16}/>Adicionar peça</button>
+      <button className="secondary" type="button" disabled={action.pending || itemRows.length >= 100} onClick={() => addItem('servico')}><Plus size={16}/>Adicionar serviço</button>
+    </div>}</div>
     {!itemRows.length && <Empty>Inclua peças e serviços para calcular o total.</Empty>}
     {itemRows.map(({key,value},index) => <fieldset key={key} className="item stack" disabled={!writable || action.pending}>
-      <legend>Item {index+1}</legend>
-      <div className="form-grid">
-        <Field label="Tipo" name={'kind-'+key} defaultValue={value.tipo} options={[option('peca','Peça'),option('servico','Serviço')]}/>
-        <Field label="Descrição do item" name={'text-'+key} defaultValue={value.descricao} required/>
-        <Field label="Quantidade" name={'qty-'+key} defaultValue={value.quantidade/1000} type="number" min="0.001" step="0.001" required/>
-        <Money label="Valor unitário" name={'price-'+key} value={value.valor_unitario} required/>
-      </div>
+      <legend>{value.tipo === 'peca' ? 'Peça' : 'Serviço'} {index+1}</legend>
+      <QuoteLineFields item={value} fieldKey={key} writable={writable}/>
       {value.subtotal != null && <p>Subtotal registrado {currency(value.subtotal)}</p>}
       {writable && <div><button type="button" className="secondary danger" onClick={() => {
         setDirty(true);
         setItemRows(rows => rows.filter(row=>row.key!==key));
-      }}>Remover item</button></div>}
+      }}>{value.tipo === 'peca' ? 'Remover peça' : 'Remover serviço'}</button></div>}
     </fieldset>)}
     <FormStatus action={action}/>
     {writable && <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar orçamento'}</button></div>}
   </form>;
+}
+function QuoteLineFields({ item, fieldKey, writable }: { item: Item; fieldKey: string; writable: boolean }) {
+  const part = item.tipo === 'peca';
+  const [selected, setSelected] = useState<{ id:number; name:string; price?:number } | null>(null);
+  return <div className="form-grid">
+    {part && writable && <Picker type="parts" label="Peça cadastrada" required={!item.id} onSelect={setSelected}/>}
+    <Field key={'description-' + selected?.id} label={part ? 'Descrição da peça' : 'Descrição do serviço'} name={'text-' + fieldKey}
+      defaultValue={selected?.name ?? item.descricao} required maxLength={300}/>
+    <Field label="Quantidade" name={'qty-' + fieldKey} defaultValue={item.quantidade/1000} type="number" min="0.001" step="0.001" required/>
+    <Money key={'price-' + selected?.id} label="Valor unitário" name={'price-' + fieldKey} value={selected?.price ?? item.valor_unitario} required/>
+  </div>;
 }
 function VehiclePicker({ client, current, error }: {client:number; current?:Quote; error?:Error}) {
   const [q, setQ] = useState('');

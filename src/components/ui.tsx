@@ -57,7 +57,7 @@ export function Money({ name, label, value, error, required, field }: { field?: 
 }
 type Selection = { id: number; name: string; price?: number; code?: string; clientId?: number };
 export function Picker({ type, name, label, selected, error, required, client, onSelect, field }: {
-  field?: string; type: string; name: string; label: string; selected?: Selection | null; error?: Error; required?: boolean; client?: number;
+  field?: string; type: string; name?: string; label: string; selected?: Selection | null; error?: Error; required?: boolean; client?: number;
   onSelect?: (value: Selection | null) => void;
 }) {
   const uid = useId();
@@ -66,7 +66,8 @@ export function Picker({ type, name, label, selected, error, required, client, o
   const params = new URLSearchParams({ type, q: term, ...(client ? { clientId: String(client) } : {}) });
   const { data, loading, error: lookupError } = useQuery<Selection[]>('options?' + params);
   const choices = [...(value && !data?.some(entry => entry.id === value.id) ? [value] : []), ...(data ?? [])];
-  const invalid = error instanceof ApiError && error.field === (field ?? name);
+  const fieldName = field ?? name;
+  const invalid = Boolean(fieldName) && error instanceof ApiError && error.field === fieldName;
   return <div className="field">
     <label htmlFor={uid}>{label}</label>
     <select id={uid} aria-invalid={invalid || undefined} aria-describedby={invalid ? uid + '-error' : undefined} required={required} name={name}
