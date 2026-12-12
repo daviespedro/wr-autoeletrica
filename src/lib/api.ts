@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import attachmentRequest from '../../shared/attachment-request.json';
 import { connectionMessage, fetchWithRetry, reportConnection } from './network';
 
 export class ApiError extends Error {
@@ -6,11 +7,16 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const payload = method === 'GET' ? undefined : JSON.stringify(body ?? {});
+  if (payload && body && typeof body === 'object' && 'files' in body &&
+    new TextEncoder().encode(payload).byteLength > attachmentRequest.maxBytes) {
+    throw new ApiError('Os anexos ultrapassam o limite de um envio. Remova arquivos e adicione-os depois de salvar. Se for um único arquivo, escolha uma versão menor.', 413, 'files');
+  }
   let response: Response;
   try {
     response = await fetchWithRetry('/api/' + path, {
       method, signal, headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
-      body: method === 'GET' ? undefined : JSON.stringify(body ?? {})
+      body: payload
     }, 'api');
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -28,6 +34,19 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, signa
   }
   if (!response.headers.get('Content-Type')?.includes('application/json')) throw new ApiError('O serviço retornou uma resposta inválida.', 502);
   return content as T;
+}
+
+export function useReplayableWrite() {
+  const previous = useRef<{ digest: string; key: string } | undefined>(undefined);
+  return async <T>(path: string, method: 'POST' | 'PUT', body: object) => {
+    const input = new TextEncoder().encode(JSON.stringify([path, method, body]));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+    const digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+    if (previous.current?.digest !== digest) previous.current = { digest, key: crypto.randomUUID() };
+    const saved = await api<T>(path, method, { ...body, requestKey: previous.current.key });
+    previous.current = undefined;
+    return saved;
+  };
 }
 export function useQuery<T>(path: string | null) {
   const [current, setCurrent] = useState<{ path: string; key: string; data?: T; error?: Error }>();

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Printer } from 'lucide-react';
-import { api, can, useQuery } from '../lib/api';
+import { can, useQuery, useReplayableWrite } from '../lib/api';
+import { useUnsavedForm } from '../lib/unsaved';
 import type { Page, Receipt, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, today, useAction, useList } from '../components/ui';
@@ -64,14 +65,18 @@ export function ReceiptPage({ id, serviceId, mode, user, navigate }: { id?: numb
 }
 function ReceiptForm({ row, service, onSaved }: { row?: Receipt; service?: Service; onSaved: (row: Receipt) => void }) {
   const action = useAction();
+  const write = useReplayableWrite();
+  const setDirty = useUnsavedForm();
   const clientId = row?.clientId ?? service?.clientId;
   const clientName = row?.clientName ?? service?.clientName;
   const [client, setClient] = useState(clientId);
   const linkedId = row?.serviceId ?? service?.id;
-  return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
-    onSaved(await api<Receipt>(row ? 'receipts/' + row.id : 'receipts', row ? 'PUT' : 'POST', {
+  return <form className="panel stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
+    const saved = await write<Receipt>(row ? 'receipts/' + row.id : 'receipts', row ? 'PUT' : 'POST', {
       ...Object.fromEntries(data), amount: moneyValue(data.get('amount'), 'amount', true), version: row?.version
-    }));
+    });
+    setDirty(false);
+    onSaved(saved);
   })}>
     <fieldset className="form-grid" disabled={action.pending}>
       <Picker type="clients" name="clientId" label="Cliente" required error={action.error} selected={clientId && clientName ? { id: clientId, name: clientName } : null} onSelect={value => setClient(value?.id)}/>
@@ -87,11 +92,12 @@ function ReceiptForm({ row, service, onSaved }: { row?: Receipt; service?: Servi
 }
 function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
   const action = useAction();
+  const write = useReplayableWrite();
   const draft = row.status === 'rascunho';
   const [confirm, setConfirm] = useState(false);
   const [cancel, setCancel] = useState(false);
   const update = async (operation: string, body: object) => {
-    await api('receipts/' + row.id + '/' + operation, 'POST', { ...body, version: row.version });
+    await write('receipts/' + row.id + '/' + operation, 'POST', { ...body, version: row.version });
     setCancel(false);
     reload();
   };

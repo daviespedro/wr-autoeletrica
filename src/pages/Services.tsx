@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Printer, Plus } from 'lucide-react';
-import { api, can, useQuery } from '../lib/api';
+import { api, can, useQuery, useReplayableWrite } from '../lib/api';
+import { useUnsavedForm } from '../lib/unsaved';
 import type { Item, Page, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel } from '../lib/format';
 import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
@@ -61,8 +62,11 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
 }
 function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () => void; onSaved: (value: Service) => void }) {
   const action = useAction();
+  const write = useReplayableWrite();
+  const setDirty = useUnsavedForm();
+  const markChanged = () => { setDirty(true); onChange(); };
   const [items, setItems] = useState<{ key: string; item?: Item; picked?: number; price: number }[]>(() => (row?.items ?? []).map(item => ({ key: crypto.randomUUID(), item, price: item.unitPrice })));
-  return <form className="panel stack" onChange={event => { if (event.target instanceof Element && event.target.hasAttribute('name')) onChange(); }} onSubmit={event => action.submit(event, async data => {
+  return <form className="panel stack" onChange={event => { if (event.target instanceof Element && event.target.hasAttribute('name')) markChanged(); }} onSubmit={event => action.submit(event, async data => {
     const values = Object.fromEntries(data);
     const draft = {
       clientId: values.clientId, date: values.date, description: values.description, labor: moneyValue(data.get('labor'), 'labor'), version: row?.version,
@@ -71,24 +75,26 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
         unitPrice: moneyValue(data.get('price-' + entry.key), 'items.' + index + '.unitPrice')
       }))
     };
-    onSaved(await api<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', draft));
+    const saved = await write<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', draft);
+    setDirty(false);
+    onSaved(saved);
   }, '')}>
     <h2>{row ? 'Editar rascunho' : 'Dados do atendimento'}</h2>
     <div className="form-grid">
-      <Picker onSelect={onChange} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>
+      <Picker onSelect={markChanged} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>
       <Field label="Data do atendimento" name="date" type="date" required defaultValue={row?.date ?? today()} error={action.error}/>
       <Field label="Descrição do trabalho" name="description" multiline maxLength={3000} defaultValue={row?.description} error={action.error}/>
       <Money name="labor" label="Mão de obra" value={row?.labor ?? 0} required error={action.error}/>
     </div>
-    <div className="toolbar"><h3>Peças utilizadas</h3><button type="button" className="secondary" onClick={() => { onChange(); setItems(value => [...value, { key: crypto.randomUUID(), price: 0 }]); }}><Plus size={16}/>Adicionar peça</button></div>
+    <div className="toolbar"><h3>Peças utilizadas</h3><button type="button" className="secondary" onClick={() => { markChanged(); setItems(value => [...value, { key: crypto.randomUUID(), price: 0 }]); }}><Plus size={16}/>Adicionar peça</button></div>
     {items.map((entry, index) => <div className="item stack" key={entry.key}>
       <div className="form-grid">
         <Picker type="parts" name={'item-' + entry.key} label={'Peça ' + (index + 1)} required field={`items.${index}.partId`} error={action.error} selected={entry.item ? { id: entry.item.partId, name: entry.item.name, code: entry.item.code } : null}
-          onSelect={part => { onChange(); setItems(values => values.map(value => value.key === entry.key ? { ...value, picked: part?.id, price: part?.price ?? 0 } : value)); }}/>
+          onSelect={part => { markChanged(); setItems(values => values.map(value => value.key === entry.key ? { ...value, picked: part?.id, price: part?.price ?? 0 } : value)); }}/>
         <Field label="Quantidade" name={'quantity-' + entry.key} field={`items.${index}.quantity`} type="number" required min={1} max={100000} defaultValue={entry.item?.quantity ?? 1} error={action.error}/>
         <Money key={entry.picked ?? entry.item?.partId} name={'price-' + entry.key} label="Preço unitário" field={`items.${index}.unitPrice`} value={entry.price} required error={action.error}/>
       </div>
-      <div><button type="button" className="secondary danger" onClick={() => { onChange(); setItems(values => values.filter(value => value.key !== entry.key)); }}>Remover peça</button></div>
+      <div><button type="button" className="secondary danger" onClick={() => { markChanged(); setItems(values => values.filter(value => value.key !== entry.key)); }}>Remover peça</button></div>
     </div>)}
     <FormStatus action={action}/>
     <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar rascunho'}</button></div>

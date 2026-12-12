@@ -136,6 +136,49 @@ test('serviço concluído conserva identidade, preços e referências do comprov
   } finally { app.db.close(); }
 });
 
+test('reenvio de nota e anexos devolve os registros já salvos', async () => {
+  const app = setup();
+  try {
+    const { manager, fiscal } = await users(app);
+    const { client, other } = await personas(manager);
+    const attachments = [file('nota.xml', xml)];
+    const noteRequest = { requestKey:randomUUID(), clientId:client.id, attachmentOnly:true, files:attachments };
+    const [saved, replay] = await Promise.all([ok(fiscal,'fiscal','POST',noteRequest),ok(fiscal,'fiscal','POST',noteRequest)]);
+    assert.equal(replay.id, saved.id);
+    assert.equal((await ok(fiscal,'fiscal')).rows.length, 1);
+    assert.equal((await fiscal('fiscal','POST',{...noteRequest, clientId:other.id})).status,409);
+    const more = { requestKey:randomUUID(), clientId:client.id, fiscalId:saved.id, files:[file('segunda.xml', xml)] };
+    const added = await ok(fiscal,'documents','POST',more);
+    assert.deepEqual(await ok(fiscal,'documents','POST',more), added);
+    assert.equal((await ok(fiscal,'fiscal/'+saved.id)).attachments.length,2);
+    const corrected = { ...noteRequest, requestKey:randomUUID(), files:[file('inválido.xml', Buffer.from('não é XML'))] };
+    assert.equal((await fiscal('fiscal','POST',corrected)).status,422);
+    await ok(fiscal,'fiscal','POST',{...corrected, files:attachments});
+    assert.equal((await ok(fiscal,'fiscal')).rows.length,2);
+  } finally { app.db.close(); }
+});
+
+test('reenvio de cadastros, serviços e recibos preserva os IDs e a emissão', async () => {
+  const app = setup();
+  try {
+    const { manager } = await users(app);
+    const submitTwice = async (path, body) => {
+      const request = { ...body, requestKey:randomUUID() };
+      const record = await ok(manager,path,'POST',request);
+      assert.deepEqual(await ok(manager,path,'POST',request),record);
+      return record;
+    };
+    const client = await submitTwice('clients',{ name:'Cliente sem CPF', personType:'PF' });
+    assert.equal((await ok(manager,'clients')).rows.length,1);
+    await submitTwice('suppliers',{ name:'Fornecedor sem CNPJ', personType:'PJ' });
+    const part = await submitTwice('parts',{ name:'Peça', code:'QA-1', price:1000 });
+    const service = await submitTwice('services',{ clientId:client.id, date:day, description:'Revisão', labor:1000, items:[{ partId:part.id, quantity:1 }] });
+    const receipt = await submitTwice('receipts',{ clientId:client.id, serviceId:service.id, date:day, amount:2000, method:'Pix' });
+    assert.equal((await submitTwice('receipts/'+receipt.id+'/issue',{ version:receipt.version, confirmed:true })).status,'emitido');
+    assert.equal((await ok(manager,'receipts')).rows.length,1);
+  } finally { app.db.close(); }
+});
+
 test('nota externa e arquivos são atômicos e acessíveis com permissão fiscal', async () => {
   const app = setup();
   try {

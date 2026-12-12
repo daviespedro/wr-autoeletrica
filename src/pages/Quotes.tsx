@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Download, Plus, Printer } from 'lucide-react';
-import { api, ApiError, can, useQuery } from '../lib/api';
+import { api, ApiError, can, useQuery, useReplayableWrite } from '../lib/api';
+import { useUnsavedForm } from '../lib/unsaved';
 import type { Company, Page, SessionUser } from '../lib/api';
 import { serializeAttachment, fileTypes } from '../lib/attachments';
 import { currency, numberLabel } from '../lib/format';
@@ -137,8 +138,9 @@ function PrintedQuote({ quote, company }: { quote: Quote; company: Pick<Company,
 }
 function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; saved:(id:string)=>void}) {
   const action = useAction();
+  const write = useReplayableWrite();
   const [client, setClient] = useState(quote?.cliente_id);
-  const [dirty, setDirty] = useState(false);
+  const setDirty = useUnsavedForm();
   const [itemRows, setItemRows] = useState(() => (quote?.items ?? []).map(value => ({ key:crypto.randomUUID(), value })));
   const [percentageMode, setPercentageMode] = useState(quote?.desconto_percentual != null);
   const writable = can(user,'services.write') && quote?.status !== 'concluido' && quote?.status !== 'cancelado';
@@ -146,13 +148,10 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
     setDirty(true);
     setItemRows(rows => [...rows, { key:crypto.randomUUID(), value:{ tipo, descricao:'', quantidade:1000, valor_unitario:0 } }]);
   }
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
   return <form className="panel stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
+    if (data.get('resultado') === 'aprovado' && !itemRows.length) {
+      throw new ApiError('Inclua ao menos um item para aprovar o orçamento.', 422, 'items');
+    }
     const discount = String(data.get('desconto') ?? '').trim();
     if (percentageMode && !/^\d{1,3}(?:[,.]\d{1,2})?$/.test(discount)) {
       throw new ApiError('Informe uma porcentagem válida, como 10 ou 7,5.', 422, 'desconto');
@@ -164,7 +163,7 @@ function QuoteForm({ quote, user, saved }: {quote?:Quote; user:SessionUser; save
       quantidade:Math.round(Number(String(data.get('qty-'+key)).replace(',','.')) * 1000),
       valor_unitario:moneyValue(data.get('price-'+key),'items')
     }));
-    const row = await api<{id:string}>(quote ? 'quotes/'+quote.id : 'quotes', quote ? 'PUT' : 'POST', {
+    const row = await write<{id:string}>(quote ? 'quotes/'+quote.id : 'quotes', quote ? 'PUT' : 'POST', {
       ...Object.fromEntries(data), desconto:percentageMode ? 0 : moneyValue(discount,'desconto'),
       desconto_percentual:percentage, items, version:quote?.version
     });
@@ -238,6 +237,7 @@ function VehiclePicker({ client, current, error }: {client:number; current?:Quot
 }
 function QuoteAttachments({quote,user,reload}: {quote:Quote;user:SessionUser;reload:()=>void}) {
   const action=useAction();
+  const write=useReplayableWrite();
   return <section className="panel stack"><h2>Notas fiscais e comprovantes</h2>
     {quote.attachments.length ? quote.attachments.map(doc=><div className="record" key={doc.id}>
       <div><strong>{doc.filename}</strong><p>{doc.category}</p></div>
@@ -258,7 +258,7 @@ function QuoteAttachments({quote,user,reload}: {quote:Quote;user:SessionUser;rel
       action.submit(event,async data=>{
         const file=data.get('file');
         if(!(file instanceof File)||!file.name) throw new ApiError('Selecione um arquivo.',422,'file');
-        await api('quotes/'+quote.id+'/documents','POST',{files:[await serializeAttachment(file,String(data.get('category')))]});
+        await write('quotes/'+quote.id+'/documents','POST',{files:[await serializeAttachment(file,String(data.get('category')))]});
         form.reset(); reload();
       },'Arquivo salvo.');
     }}>

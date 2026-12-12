@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Building2, FileText, Gauge, KeyRound, LogOut, Package, Truck, UsersRound, Wallet, Wrench, ContactRound } from 'lucide-react';
 import { api, can, useQuery } from './lib/api';
 import type { Fiscal, Service, SessionUser } from './lib/api';
@@ -12,6 +12,7 @@ import { QuotePage, VehiclePage, WorkshopList } from './pages/Quotes';
 import { Receipts, ReceiptPage } from './pages/Receipts';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { fiscalTitle } from './lib/format';
+import { UnsavedForms } from './lib/unsaved';
 
 const menu = [
   { title: 'Painel', path: '/', icon: Gauge },
@@ -46,15 +47,22 @@ function WorkshopApp() {
   const [flash, setFlash] = useState('');
   const [passwordLink, setPasswordLink] = useState(currentPasswordLink);
   const action = useAction();
+  const unsaved = useRef(new Set<symbol>());
+  const historyIndex = useRef<number>(history.state?.wrIndex ?? 0);
+  const confirmLeave = useCallback(() => unsaved.current.size === 0 ||
+    window.confirm('Há alterações sem salvar. Deseja sair desta tela e descartá-las?'), []);
   const refresh = useCallback(async () => {
     try { setSession(await api<Session>('session')); setSessionError(undefined); }
     catch (error) { setSessionError(error as Error); }
   }, []);
   const navigate = useCallback((to: string, message = '') => {
-    if (currentPath() !== to) history.pushState(null, '', to);
+    if (currentPath() !== to) {
+      if (!confirmLeave()) return;
+      history.pushState({ wrIndex: ++historyIndex.current }, '', to);
+    }
     setPath(to); setFlash(message); window.scrollTo(0,0);
     requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
-  }, []);
+  }, [confirmLeave]);
   const setCash = useCallback((value: number) => {
     setSession(previous => previous?.user ? { ...previous, user: { ...previous.user, cashUntil: value } } : previous);
   }, []);
@@ -62,7 +70,22 @@ function WorkshopApp() {
   useEffect(() => {
     const expired = () => { setSession(previous => previous ? { ...previous, user: null } : previous); };
     const hashChange = () => setPasswordLink(currentPasswordLink());
-    const pop = () => { setPath(currentPath()); setFlash(''); };
+    history.replaceState({ ...history.state, wrIndex: historyIndex.current }, '');
+    const pop = () => {
+      const next = history.state?.wrIndex;
+      if (next === historyIndex.current) return;
+      if (Number.isInteger(next) && !confirmLeave()) {
+        history.go(historyIndex.current - next);
+        return;
+      }
+      historyIndex.current = next ?? 0;
+      setPath(currentPath()); setFlash('');
+    };
+    const unload = (event: BeforeUnloadEvent) => {
+      if (!unsaved.current.size) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
     const follow = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
       const anchor = event.target.closest<HTMLAnchorElement>('a[data-nav]');
@@ -74,13 +97,15 @@ function WorkshopApp() {
     window.addEventListener('popstate', pop);
     window.addEventListener('click', follow);
     window.addEventListener('hashchange', hashChange);
+    window.addEventListener('beforeunload', unload);
     return () => {
       window.removeEventListener('wr-session-expired', expired);
       window.removeEventListener('popstate', pop);
       window.removeEventListener('click', follow);
       window.removeEventListener('hashchange', hashChange);
+      window.removeEventListener('beforeunload', unload);
     };
-  }, [navigate]);
+  }, [confirmLeave, navigate]);
   const cashUntil = session?.user?.cashUntil;
   useEffect(() => {
     if (!cashUntil) return;
@@ -110,14 +135,17 @@ function WorkshopApp() {
         <strong className="account-name">{user.name}</strong>
         <Link className="nav-link" to="/senha"><KeyRound size={17}/>Minha senha</Link>
         <button className="nav-link" disabled={action.pending} onClick={() => void action.run(async () => {
-          await api('logout', 'POST'); navigate('/'); setSession({ ...session, user: null });
+          if (!confirmLeave()) return;
+          await api('logout', 'POST'); unsaved.current.clear(); navigate('/'); setSession({ ...session, user: null });
         }, '')}><LogOut size={17}/>Sair</button>
         <Notice error={action.error}/>
       </div>
     </aside>
     <main id="main" tabIndex={-1} className="main"><div className="content">
       {flash && <div className="no-print mb-4"><Notice>{flash}</Notice></div>}
-      <Route key={path} path={path} user={user} company={session.company.name} navigate={navigate} refresh={refresh} setCash={setCash}/>
+      <UnsavedForms.Provider value={unsaved.current}>
+        <Route key={path} path={path} user={user} company={session.company.name} navigate={navigate} refresh={refresh} setCash={setCash}/>
+      </UnsavedForms.Provider>
     </div></main>
   </div>;
 }

@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import attachmentRequest from '../shared/attachment-request.json' with { type: 'json' };
 import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, saveQuote, saveVehicle } from './quotes.mjs';
 import { exportBackup, streamBackup } from './backup.mjs';
 import { permissionLabels, allow, has, currentUser, publicUser, login, loginSupabase, logout, unlock, acceptInvite, changePassword, usersList, writeUser, resetUser } from './auth.mjs';
@@ -194,7 +195,7 @@ export function createApi(db, { publicOrigin, cashDuration = 60 * 60 * 1000 } = 
         if (!['login', 'logout', 'invite', 'login/supabase'].includes(path)) {
           await withConnection(db, async connection => allow(await currentUser(connection, req.headers.cookie), selected.max === uploadLimit ? 'fiscal.write' : undefined));
         }
-        body = await jsonBody(req, db.cloud && selected.max === uploadLimit ? 4_200_000 : selected.max);
+        body = await jsonBody(req, db.cloud && selected.max === uploadLimit ? attachmentRequest.maxBytes : selected.max);
       }
       await withConnection(db, async connection => {
         const user = await currentUser(connection, req.headers.cookie);

@@ -12,6 +12,7 @@ import { postgresConnection } from '../server/postgres.mjs';
 import { importBackup, streamBackup } from '../server/backup.mjs';
 
 const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+const requestReceipts = await readFile(new URL('../supabase/request_receipts.sql', import.meta.url), 'utf8');
 const makePostgres = async () => {
   const db = new PGlite();
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA auth; CREATE TABLE auth.users(id UUID PRIMARY KEY);
@@ -20,6 +21,8 @@ const makePostgres = async () => {
     CREATE TABLE storage.objects(bucket_id text); ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;`);
   await db.exec(schema);
   await db.exec(schema);
+  await db.exec(requestReceipts);
+  await db.exec(requestReceipts);
   await db.exec('SET search_path TO wr, public');
   return db;
 };
@@ -107,7 +110,14 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal(vehicle.ano,null);
     const quote = {cliente_id:client.id,veiculo_id:vehicle.id,descricao_problema:'Teste de alternador',desconto:100,
       items:[{tipo:'servico',descricao:'Revisão',quantidade:1500,valor_unitario:4000}]};
-    const created = await staff('quotes','POST',quote);
+    const requestKey = randomUUID();
+    const createQuote = { ...quote, requestKey };
+    const created = await staff('quotes','POST',createQuote);
+    const replay = await staff('quotes','POST',createQuote);
+    assert.deepEqual(replay, created);
+    assert.equal((await staff('quotes')).rows.length, 1);
+    assert.equal((await call('quotes','POST',{...createQuote, desconto:200},manager.cookie)).status,409);
+    assert.equal((await call('quotes','POST',{...quote,items:[],desconto:0,resultado:'aprovado'},manager.cookie)).status,422);
     assert.equal((await staff('quotes?q=ABC1D23')).rows[0].numero,1);
     assert.equal((await staff('quotes/'+created.id)).valor_total,5900);
     assert.equal((await call('quotes/'+created.id,'PUT',{...quote,desconto_percentual:10001,version:1},manager.cookie)).status,422);
@@ -128,11 +138,13 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     const original = Buffer.from('<nota><descricao>' + 'amostra '.repeat(200) + '</descricao></nota>');
     const originalPdf = Buffer.from('%PDF-1.4\n' + '% documento de teste\n'.repeat(1500) + '%%EOF\n');
     const smallXml = Buffer.from('<n/>');
-    await fiscal('quotes/'+created.id+'/documents','POST',{files:[
+    const attachmentRequest = {requestKey:randomUUID(),files:[
       {name:'nota.xml',category:'Nota fiscal',encoding:'gzip',data:gzipSync(original).toString('base64')},
       {name:'nota.pdf',category:'Nota fiscal',data:originalPdf.toString('base64')},
       {name:'curto.xml',category:'Nota fiscal',data:smallXml.toString('base64')}
-    ]});
+    ]};
+    await fiscal('quotes/'+created.id+'/documents','POST',attachmentRequest);
+    await fiscal('quotes/'+created.id+'/documents','POST',attachmentRequest);
     assert.equal(objects.size,3);
     const stored = await db.prepare('SELECT filename,encoding,storageBytes FROM documents ORDER BY id').all();
     assert.equal(stored[0].encoding,'gzip');

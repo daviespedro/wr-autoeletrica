@@ -1,6 +1,7 @@
 import { BackupDownload } from '../components/BackupDownload';
 import { useState } from 'react';
-import { api, can, useQuery } from '../lib/api';
+import { api, can, useQuery, useReplayableWrite } from '../lib/api';
+import { useUnsavedForm } from '../lib/unsaved';
 import type { Company, Fiscal, Attachment, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel, fiscalTitle, phoneLabel } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, useAction, useList } from '../components/ui';
@@ -83,6 +84,8 @@ function TaxIdField({ kind, value, error, required }: {
 
 function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: SessionUser; row?: CatalogRecord; onSaved: (record: CatalogRecord, message: string) => void }) {
   const action = useAction();
+  const write = useReplayableWrite();
+  const setDirty = useUnsavedForm();
   const person = row && 'personType' in row ? row : undefined;
   const piece = row && 'price' in row ? row : undefined;
   const [type, setType] = useState(person?.personType ?? 'PF');
@@ -99,10 +102,11 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
         ));
       }}>{row.archived ? 'Reativar' : 'Arquivar'}</button>}
     </div>
-    <form className="stack" onSubmit={event => action.submit(event, async data => {
+    <form className="stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
       const values = Object.fromEntries(data);
       const body = kind === 'parts' ? { ...values, price: moneyValue(data.get('price'), 'price'), cost: moneyValue(data.get('cost'), 'cost', true) } : values;
-      const saved = await api<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version });
+      const saved = await write<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version });
+      setDirty(false);
       onSaved(saved, { clients:'Cliente salvo com sucesso.', suppliers:'Fornecedor salvo com sucesso.', parts:'Peça salva com sucesso.' }[kind]);
     }, '')}>
       <fieldset disabled={readOnly || action.pending} className="form-grid">

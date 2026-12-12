@@ -103,6 +103,54 @@ h3 { font-size: 17px; font-weight: 700; }
 .login .panel { width: min(100%,430px); padding: clamp(20px,5vw,32px); }
 .login h1 { font-size: 30px; }
 .remember-session { display: grid; gap: 4px; }
+.invoice-upload { display: grid; gap: 24px; max-width: 790px; padding: clamp(16px, 4vw, 28px); }
+.invoice-upload-client { width: min(100%, 440px); }
+.invoice-upload-files { display: grid; gap: 12px; min-width: 0; }
+.invoice-upload-files h2 { font-size: 18px; }
+.invoice-dropzone {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  border: 1px dashed #54545d;
+  border-radius: 16px;
+  background: #16161a;
+  padding: clamp(18px, 5vw, 30px) 12px;
+}
+.invoice-dropzone.is-dragging { border-color: #ff5264; background: #2c171d; }
+.invoice-dropzone strong { display: block; margin-bottom: 3px; font-size: 17px; }
+.invoice-upload-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #462830;
+  border-radius: 12px;
+  background: #28181d;
+  color: #ff91a0;
+}
+.invoice-upload-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.invoice-upload-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid #2c2c33;
+  border-radius: 12px;
+}
+.invoice-upload-list li > svg { color: #c3c3cc; }
+.invoice-upload-list li strong { display: block; overflow-wrap: anywhere; }
+.invoice-file-remove {
+  min-width: 36px;
+  min-height: 36px;
+  display: grid;
+  place-items: center;
+  color: #ff9ca8;
+  border-radius: 8px;
+}
+.invoice-file-remove:hover { background: #301b23; }
+.invoice-upload-actions { display: flex; justify-content: flex-end; border-top: 1px solid #29292f; padding-top: 17px; }
 .document {
   --paper: #fff;
   --ink: #202126;

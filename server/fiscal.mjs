@@ -3,6 +3,7 @@ import { allow } from './auth.mjs';
 import { audit, now, today } from './db.mjs';
 import { decodeAttachment, documentBytes, storeDocument, withUploads } from './document-storage.mjs';
 import { withTransaction } from './persistence.mjs';
+import { replayableWrite } from './request-replay.mjs';
 import { activeEntity, period } from './workshop.mjs';
 import { check, date, found, id, number, page, pick, search, str, version } from './validation.mjs';
 
@@ -120,7 +121,7 @@ export async function saveFiscal(db, user, body, target) {
   const amount = number(body.amount, 'amount', { optional: true });
   const uploads = files(body.files ?? []);
   if (attachmentOnly) check(uploads.length > 0, 'Selecione ao menos um arquivo.', 'files');
-  return (await withUploads(db, async staged => {
+  return withUploads(db, staged => replayableWrite(db, user, 'fiscal/' + (target ?? 'new'), body, async () => {
     if (target) {
       const current = (await record(db, target));
       version(current, body.version);
@@ -157,7 +158,7 @@ export async function saveDocuments(db, user, body) {
   const fiscalId = id(body.fiscalId, 'fiscalId');
   const uploads = files(body.files);
   check(uploads.length, 'Selecione ao menos um arquivo.', 'files');
-  return (await withUploads(db, async staged => {
+  return withUploads(db, staged => replayableWrite(db, user, 'documents', body, async () => {
     if (fiscalId) {
       const note = (await record(db, fiscalId));
       check(!note.archived && note.status === 'registrada' && note.clientId === clientId && (!serviceId || !note.serviceId || note.serviceId === serviceId),

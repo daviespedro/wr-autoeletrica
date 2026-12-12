@@ -1,6 +1,7 @@
 import { allow, has } from './auth.mjs';
 import { audit, now } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
+import { replayableWrite } from './request-replay.mjs';
 import { check, date, email, found, id, number, page, phone, pick, search, str, taxId, version } from './validation.mjs';
 
 const tables = ['clients', 'suppliers', 'parts'];
@@ -54,7 +55,7 @@ export async function writeCatalog(db, user, table, target, body) {
   pick(table, tables, 'table');
   allow(user, `${table}.write`);
   const name = str(body.name, 'name', { required: true });
-  return (await withTransaction(db, async () => {
+  return withTransaction(db, () => replayableWrite(db, user, table + '/' + (target ?? 'new'), body, async () => {
     const previous = target ? (await entity(db, table, target)) : null;
     if (previous) {
       version(previous, body.version);
@@ -158,7 +159,7 @@ export async function saveService(db, user, body, target) {
   const description = str(body.description, 'description', { max: 3000 });
   const labor = number(body.labor, 'labor');
   check(Array.isArray(body.items) && body.items.length <= 100, 'Informe até 100 itens.', 'items');
-  return (await withTransaction(db, async () => {
+  return withTransaction(db, () => replayableWrite(db, user, 'services/' + (target ?? 'new'), body, async () => {
     const old = target ? (await readService(db, target)) : null;
     if (old) {
       version(old, body.version);

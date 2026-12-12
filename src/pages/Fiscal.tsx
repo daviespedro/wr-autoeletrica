@@ -1,10 +1,11 @@
 import { fileTypes, serializeAttachment } from '../lib/attachments';
-import { useState } from 'react';
-import { Download } from 'lucide-react';
-import { ApiError, api, can, useQuery } from '../lib/api';
+import { useRef, useState } from 'react';
+import { Download, FileText, Paperclip, Upload, X } from 'lucide-react';
+import { ApiError, api, can, useQuery, useReplayableWrite } from '../lib/api';
+import { useUnsavedForm } from '../lib/unsaved';
 import type { Attachment, Fiscal, Page, SessionUser } from '../lib/api';
 import { currency, fiscalTitle } from '../lib/format';
-import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Notice, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 const categories = ['Nota fiscal', 'Boleto', 'Outro'];
 export function FiscalList({ mode, user }: { mode: 'fiscal' | 'documents'; user: SessionUser }) {
@@ -121,30 +122,96 @@ function DownloadFile({ file }: { file: Attachment }) {
 }
 function InvoiceAttachments({ note, onSaved }: { note?: Fiscal; onSaved: (id: number) => void }) {
   const action = useAction();
-  return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
-    const uploads = data.getAll('files').filter((file): file is File => file instanceof File && Boolean(file.name));
-    if (!uploads.length || uploads.length > 3) throw new ApiError('Selecione de um a três arquivos.', 422, 'files');
+  const input = useRef<HTMLInputElement>(null);
+  const [selected, setSelected] = useState<{ id: string; file: File }[]>([]);
+  const [selectionError, setSelectionError] = useState<Error>();
+  const [dragging, setDragging] = useState(false);
+  const write = useReplayableWrite();
+  const setDirty = useUnsavedForm();
+
+  function addFiles(files: FileList | null) {
+    if (!files?.length || action.pending) return;
+    if (selected.length + files.length > 3) {
+      setSelectionError(new Error('Você pode anexar até três arquivos. Remova um para incluir outro.'));
+      return;
+    }
+    const additions = Array.from(files, file => ({ id:crypto.randomUUID(), file }));
+    setDirty(true);
+    setSelected(current => [...current, ...additions]);
+    setSelectionError(undefined);
+  }
+
+  return <form className="panel invoice-upload" onSubmit={event => action.submit(event, async data => {
+    const uploads = selected.map(entry => entry.file);
+    if (!uploads.length) throw new ApiError('Selecione pelo menos um arquivo.', 422, 'files');
     const files = await Promise.all(uploads.map(file => serializeAttachment(file,'Nota fiscal')));
     if (note) {
-      await api('documents','POST',{ clientId:note.clientId, fiscalId:note.id, serviceId:note.serviceId, files });
+      await write('documents','POST',{ clientId:note.clientId, fiscalId:note.id, serviceId:note.serviceId, files });
+      setDirty(false);
       onSaved(note.id);
     } else {
-      const saved = await api<Fiscal>('fiscal','POST',{ clientId:data.get('clientId'), attachmentOnly:true, files });
+      const saved = await write<Fiscal>('fiscal','POST',{ clientId:data.get('clientId'), attachmentOnly:true, files });
+      setDirty(false);
       onSaved(saved.id);
     }
   }, '')}>
-    <fieldset className="form-grid" disabled={action.pending}>
+    <fieldset className="invoice-upload-client" disabled={action.pending}>
       {note ? <Field label="Cliente" value={note.clientName} readOnly/> :
         <Picker type="clients" name="clientId" label="Cliente" required error={action.error}/>}
-      <Field name="files" label="Arquivos da nota" type="file" accept={fileTypes} multiple required error={action.error}/>
     </fieldset>
-    <p className="caption">Até três arquivos por vez. PDF até 2 MB, XML até 5 MB ou foto.</p>
-    <FormStatus action={action}/>
-    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Anexando…' : 'Anexar e salvar'}</button></div>
+    <section className="invoice-upload-files" aria-labelledby="invoice-files-heading">
+      <div className="toolbar"><h2 id="invoice-files-heading">Arquivos da nota</h2>
+        {selected.length > 0 && <span className="caption" role="status">{selected.length} de 3 arquivos</span>}
+      </div>
+      <div className={'invoice-dropzone' + (dragging ? ' is-dragging' : '')}
+        onDragOver={event => {
+          event.preventDefault();
+          if (!action.pending && selected.length < 3) setDragging(true);
+        }}
+        onDragLeave={event => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+        }}
+        onDrop={event => {
+          event.preventDefault();
+          setDragging(false);
+          addFiles(event.dataTransfer.files);
+        }}>
+        <input ref={input} type="file" accept={fileTypes} multiple hidden onChange={event => {
+          addFiles(event.currentTarget.files);
+          event.currentTarget.value = '';
+        }}/>
+        <span className="invoice-upload-icon"><Upload size={23} aria-hidden="true"/></span>
+        <div><strong>{selected.length === 3 ? 'Limite de três arquivos atingido' : 'Arraste os arquivos aqui'}</strong>
+          <p id="invoice-file-formats" className="caption">PDF até 2 MB, XML ou foto. Se o lote for grande, envie em partes.</p></div>
+        <button type="button" className="secondary" disabled={action.pending || selected.length >= 3}
+          aria-describedby="invoice-file-formats" onClick={() => input.current?.click()}>
+          <Paperclip size={16} aria-hidden="true"/>Selecionar arquivos
+        </button>
+      </div>
+      {selected.length > 0 && <ul className="invoice-upload-list">
+        {selected.map(({id,file}) => <li key={id}>
+          <FileText size={19} aria-hidden="true"/>
+          <div><strong>{file.name}</strong><p className="caption">{Math.ceil(file.size / 1024).toLocaleString('pt-BR')} KB</p></div>
+          <button type="button" className="invoice-file-remove" aria-label={'Remover ' + file.name} disabled={action.pending}
+            onClick={() => {
+              setDirty(selected.length > 1);
+              setSelected(current => current.filter(entry => entry.id !== id));
+              setSelectionError(undefined);
+            }}><X size={18} aria-hidden="true"/></button>
+        </li>)}
+      </ul>}
+      <Notice error={selectionError ?? action.error}/>
+    </section>
+    <div className="invoice-upload-actions">
+      <button className="primary" disabled={action.pending || !selected.length}>
+        {action.pending ? 'Anexando…' : 'Anexar e salvar'}
+      </button>
+    </div>
   </form>;
 }
 function FiscalForm({ note, fiscal, onSaved }: { note?: Fiscal; fiscal: boolean; onSaved: (saved?: Fiscal) => void }) {
   const action = useAction();
+  const write = useReplayableWrite();
   const [client, setClient] = useState(note?.clientId);
   const fixedClient = note && (note.status !== 'rascunho' || note.attachments.length > 0);
   const [slots, setSlots] = useState<string[]>(() => fiscal ? [] : [crypto.randomUUID()]);
@@ -157,10 +224,10 @@ function FiscalForm({ note, fiscal, onSaved }: { note?: Fiscal; fiscal: boolean;
         if (file instanceof File && file.name) files.push(await serializeAttachment(file, String(data.get('category' + i))));
       }
       const common = { clientId: fixedClient ? note?.clientId : data.get('clientId'), serviceId: data.get('serviceId'), files };
-      const saved = fiscal ? await api<Fiscal>(note ? 'fiscal/' + note.id : 'fiscal', note ? 'PUT' : 'POST', {
+      const saved = fiscal ? await write<Fiscal>(note ? 'fiscal/' + note.id : 'fiscal', note ? 'PUT' : 'POST', {
         ...common, status: draft ? 'rascunho' : 'registrada', type: data.get('type'), number: data.get('number'), series: data.get('series'), fiscalKey: data.get('fiscalKey'),
         date: data.get('date'), amount: moneyValue(data.get('amount'), 'amount', true), version: note?.version
-      }) : await api('documents', 'POST', { ...common, fiscalId: data.get('fiscalId') });
+      }) : await write('documents', 'POST', { ...common, fiscalId: data.get('fiscalId') });
       onSaved(fiscal ? saved as Fiscal : undefined);
     });
   }}>

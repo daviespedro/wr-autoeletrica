@@ -5,6 +5,7 @@ import { bucketName } from './supabase.mjs';
 import { withUploads } from './document-storage.mjs';
 import { files, insertFile } from './fiscal.mjs';
 import { withTransaction } from './persistence.mjs';
+import { replayableWrite } from './request-replay.mjs';
 import { activeEntity } from './workshop.mjs';
 import { check, found, id, number, page, pick, search, str, version } from './validation.mjs';
 
@@ -109,13 +110,13 @@ export async function saveQuote(db, user, quoteId, body) {
   const discount = percentage == null
     ? number(body.desconto, 'desconto', { max: subtotal })
     : Number((BigInt(subtotal) * BigInt(percentage) + 5000n) / 10000n);
-  return withTransaction(db, async () => {
+  return withTransaction(db, () => replayableWrite(db, user, 'quotes/' + (quoteId ?? 'new'), body, async () => {
     const old = quoteId ? found(await db.prepare('SELECT * FROM orcamentos WHERE id=?').get(quoteId)) : undefined;
     const status = pick(body.status ?? old?.status ?? 'rascunho', Object.keys(statuses), 'status');
     const result = body.resultado == null ? old?.resultado ?? null : pick(body.resultado, ['pendente','aprovado','negado'], 'resultado');
     const requireDetails = !['rascunho','cancelado'].includes(status);
     const description = str(body.descricao_problema, 'descricao_problema', { max: 4000, required: requireDetails });
-    if (requireDetails) check(items.length, 'Inclua ao menos um item.', 'items');
+    if (requireDetails || result === 'aprovado') check(items.length, 'Inclua ao menos um item para aprovar o orçamento.', 'items');
     await activeEntity(db, 'clients', client, 'cliente_id');
     check(await db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(vehicle, client), 'Selecione um veículo deste cliente.', 'veiculo_id');
     const values = [client, vehicle, status, result, description, discount, percentage, subtotal - discount, notes, user.id, now()];
@@ -145,18 +146,18 @@ export async function saveQuote(db, user, quoteId, body) {
     }
     await audit(db, user.id, 'quotes.save', quoteId);
     return { id: quoteId };
-  });
+  }));
 }
 
 export async function addQuoteDocuments(db, user, quoteId, body) {
   allow(user, 'fiscal.write');
   const uploads = files(body.files);
   check(uploads.length, 'Selecione ao menos um arquivo.', 'files');
-  return withUploads(db, async staged => {
+  return withUploads(db, staged => replayableWrite(db, user, 'quote-documents/' + quoteId, body, async () => {
     const quote = found(await db.prepare('SELECT cliente_id FROM orcamentos WHERE id=?').get(quoteId));
     for (const item of uploads) await insertFile(db, item, quote.cliente_id, null, null, user, staged, quoteId);
     return { id: quoteId };
-  });
+  }));
 }
 
 export async function deleteQuoteDocument(db, user, quoteId, documentId) {

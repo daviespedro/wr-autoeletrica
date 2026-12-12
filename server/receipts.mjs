@@ -1,6 +1,7 @@
 import { allow } from './auth.mjs';
 import { audit, now, today } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
+import { replayableWrite } from './request-replay.mjs';
 import { activeEntity, company, period } from './workshop.mjs';
 import { check, date, found, id, number, page, pick, search, str, version } from './validation.mjs';
 
@@ -36,7 +37,7 @@ export async function saveReceipt(db, user, body, target) {
   const amount = number(body.amount ?? 0, 'amount');
   const method = pick(body.method ?? '', ['', ...methods], 'method');
   const description = str(body.description, 'description', { max: 600 });
-  return (await withTransaction(db, async () => {
+  return withTransaction(db, () => replayableWrite(db, user, 'receipts/' + (target ?? 'new'), body, async () => {
     if (target) {
       const old = (await record(db, target));
       version(old, body.version);
@@ -56,7 +57,7 @@ export async function saveReceipt(db, user, body, target) {
 }
 export async function receiptAction(db, user, target, action, body) {
   allow(user, 'services.write');
-  return (await withTransaction(db, async () => {
+  return withTransaction(db, () => replayableWrite(db, user, 'receipts/' + target + '/' + action, body, async () => {
     const row = (await record(db, target));
     version(row, body.version);
     const time = now();

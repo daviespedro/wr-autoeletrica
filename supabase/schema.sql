@@ -184,6 +184,14 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT UNIQUE;
 CREATE TABLE IF NOT EXISTS storage_usage (
   month TEXT PRIMARY KEY, bytes BIGINT NOT NULL CHECK (bytes >= 0)
 );
+CREATE TABLE IF NOT EXISTS request_receipts (
+  actor INTEGER NOT NULL REFERENCES users(id),
+  scope TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  response TEXT NOT NULL,
+  PRIMARY KEY (actor, scope, request_key)
+);
 CREATE OR REPLACE FUNCTION wr.touch_edited_at() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
   IF TG_TABLE_NAME = 'clients' THEN
