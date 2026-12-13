@@ -5,7 +5,7 @@ import { useUnsavedForm } from '../lib/unsaved';
 import type { Item, Page, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel } from '../lib/format';
 import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
-import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, WhatsAppNotice, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 export const serviceStages = {
   waiting: 'Aguardando início', working: 'Em manutenção', finished: 'Finalizado', cancelled: 'Cancelado'
@@ -57,7 +57,6 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
             {row.items.length > 0 && <ItemsTable items={row.items}/>}
             <p>Mão de obra {currency(row.labor)} · <strong>Total {currency(row.total)}</strong></p>
             {row.cancelReason && row.canceledAt && <p className="muted">Cancelado em {showTime(row.canceledAt)}. Motivo: {row.cancelReason}</p>}
-            <WhatsAppNotice status={row.whatsappStatus}/>
             {row.status === 'concluído' && can(user,'communication.write') && <Whatsapp client={row.clientId} event="serviço concluído" serviceId={row.id}/>}
           </div>}
           {writable && (!id || row?.status === 'rascunho') && <ServiceForm key={row?.version} row={row} onChange={() => setDirty(true)} onSaved={saved => {

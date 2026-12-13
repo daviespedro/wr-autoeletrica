@@ -14,7 +14,6 @@ import { documentBytes } from '../server/document-storage.mjs';
 
 const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const requestReceipts = await readFile(new URL('../supabase/request_receipts.sql', import.meta.url), 'utf8');
-const whatsapp = await readFile(new URL('../supabase/whatsapp.sql', import.meta.url), 'utf8');
 const makePostgres = async () => {
   const db = new PGlite();
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE SCHEMA auth; CREATE TABLE auth.users(id UUID PRIMARY KEY);
@@ -25,8 +24,6 @@ const makePostgres = async () => {
   await db.exec(schema);
   await db.exec(requestReceipts);
   await db.exec(requestReceipts);
-  await db.exec(whatsapp);
-  await db.exec(whatsapp);
   await db.exec('SET search_path TO wr, public');
   return db;
 };
@@ -73,7 +70,6 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal(scope.rows[0].direct,false);
     assert.equal((await raw.query("SELECT public FROM storage.buckets WHERE id='notas-fiscais'")).rows[0].public,false);
     assert.equal((await raw.query("SELECT relrowsecurity FROM pg_class WHERE oid='wr.orcamentos'::regclass")).rows[0].relrowsecurity,true);
-    assert.equal((await raw.query("SELECT relrowsecurity FROM pg_class WHERE oid='wr.whatsapp_notices'::regclass")).rows[0].relrowsecurity,true);
     for (const [kind, username, scopes] of [['owner','gestor',ownerPermissions], ['fiscal','mavi',fiscalPermissions]]) {
       await raw.query('INSERT INTO auth.users(id) VALUES ($1)',[authIds[kind]]);
       await db.prepare('INSERT INTO users(username,name,permissions,owner,createdAt,authId,email) VALUES (?,?,?,?,?,?,?)')

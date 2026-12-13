@@ -10,10 +10,8 @@ import { lists, getFiscal, saveFiscal, saveDocuments, download, fileLimit, getDo
 import { company, writeCompany, listCatalog, getCatalog, writeCatalog, archiveCatalog, options, servicesList, serviceStages, getService, saveService, serviceAction } from './workshop.mjs';
 import { receiptsList, getReceipt, saveReceipt, receiptAction } from './receipts.mjs';
 import { HttpError, check, found, id, page, pick } from './validation.mjs';
-import { cronAuthorized, dispatchWhatsApp } from './whatsapp.mjs';
 
 const success = data => ({ data });
-const notify = (data, kind, target) => ({ data, notice: target ? { kind, target } : undefined });
 const withCookie = cookie => ({ data: {}, headers: { 'Set-Cookie': cookie } });
 const route = (method, pattern, run, max = 64 * 1024) => ({ method, pattern, run, max });
 const target = params => id(params[1], 'id');
@@ -48,15 +46,17 @@ async function communication(db, user, clientId, body) {
       'Selecione um serviço concluído deste cliente.', 'serviceId');
   } else if (type === 'documento disponibilizado') {
     allow(user, 'fiscal.read');
-    check(!serviceId && fiscalId && (await db.prepare("SELECT id FROM fiscal WHERE id=? AND clientId=? AND archived=0 AND status='registrada'").get(fiscalId, clientId)),
-      'Selecione uma nota deste cliente.', 'fiscalId');
+    check(!serviceId && fiscalId && (await db.prepare(`SELECT f.id FROM fiscal f
+      WHERE f.id=? AND f.clientId=? AND f.archived=0 AND f.status='registrada'
+      AND EXISTS (SELECT 1 FROM documents d WHERE d.fiscalId=f.id AND d.archived=0 AND d.category='Nota fiscal')`).get(fiscalId, clientId)),
+      'Selecione uma nota deste cliente com um arquivo fiscal disponível.', 'fiscalId');
   } else {
     check(!serviceId && !fiscalId, 'Vínculo incompatível com a ação.', 'event');
   }
   const brand = (await company(db)).name;
   const message = type === 'contato' ? `Olá, ${client.name}! Aqui é da ${brand}.` :
-    type === 'serviço concluído' ? `Olá, ${client.name}! Seu serviço na ${brand} foi concluído. Estamos à disposição.` :
-    `Olá, ${client.name}! Há um documento disponível na ${brand}. Entre em contato para solicitar sua via.`;
+    type === 'serviço concluído' ? `Olá, ${client.name}! Seu serviço na ${brand} foi concluído. Podemos combinar a retirada por aqui.` :
+    `Olá, ${client.name}! A nota fiscal do seu atendimento na ${brand} está disponível. Pode pedir sua via por aqui.`;
   return (await withTransaction(db, async () => {
     const event = (await db.prepare('INSERT INTO communication(clientId,serviceId,fiscalId,actor,event,createdAt) VALUES (?,?,?,?,?,?)')
       .run(clientId, serviceId, fiscalId, user.id, type, now()));
@@ -80,12 +80,6 @@ const routes = [
   route('GET', /^health$/, async ({ db }) => {
     await db.prepare('SELECT 1 AS service').get();
     return success({ status: 'ok' });
-  }),
-  route('GET', /^whatsapp\/dispatch$/, async ({ db, authorization }) => {
-    check(cronAuthorized(authorization), 'Não autorizado.', undefined, 401);
-    let processed = 0;
-    while (processed < 3 && await dispatchWhatsApp(db)) processed++;
-    return success({ processed });
   }),
   route('GET', /^session$/, async ({ db, user }) => success({ user: publicUser(user), authMode: db.cloud ? 'supabase' : 'local', company: { name: user ? (await company(db)).name : 'WR Autoelétrica e Mecânica' } })),
   route('POST', /^login\/supabase$/, async ({ db, body, ip, secure }) => withCookie(await loginSupabase(db, body, ip, secure))),
@@ -129,10 +123,8 @@ const routes = [
   route('POST', /^services$/, async ({ db, user, body }) => success((await saveService(db, user, body)))),
   route('GET', /^services\/(\d+)$/, async ({ db, user, params }) => success((await getService(db, user, target(params))))),
   route('PUT', /^services\/(\d+)$/, async ({ db, user, params, body }) => success((await saveService(db, user, body, target(params))))),
-  route('POST', /^services\/(\d+)\/(start|complete|cancel)$/, async ({ db, user, params, body }) => {
-    const row = await serviceAction(db, user, target(params), params[2], body);
-    return notify(row, 'service', params[2] === 'complete' ? row.id : null);
-  }),
+  route('POST', /^services\/(\d+)\/(start|complete|cancel)$/, async ({ db, user, params, body }) =>
+    success(await serviceAction(db, user, target(params), params[2], body))),
   route('GET', /^receipts$/, async ({ db, user, query }) => success((await receiptsList(db, user, query)))),
   route('POST', /^receipts$/, async ({ db, user, body }) => success((await saveReceipt(db, user, body)))),
   route('GET', /^receipts\/(\d+)$/, async ({ db, user, params }) => success((await getReceipt(db, user, target(params))))),
@@ -150,16 +142,9 @@ const routes = [
     return success({ rows: rows.slice(0, limit), more: rows.length > limit });
   }),
   route('GET', /^fiscal\/(\d+)$/, async ({ db, user, params }) => success((await getFiscal(db, user, target(params))))),
-  route('POST', /^fiscal$/, async ({ db, user, body }) => {
-    const row = await saveFiscal(db, user, body);
-    return notify(row, 'fiscal', row.id);
-  }, uploadLimit),
-  route('PUT', /^fiscal\/(\d+)$/, async ({ db, user, params, body }) => {
-    const row = await saveFiscal(db, user, body, target(params));
-    return notify(row, 'fiscal', row.id);
-  }, uploadLimit),
-  route('POST', /^documents$/, async ({ db, user, body }) =>
-    notify(await saveDocuments(db, user, body), 'fiscal', Number(body.fiscalId)), uploadLimit),
+  route('POST', /^fiscal$/, async ({ db, user, body }) => success(await saveFiscal(db, user, body)), uploadLimit),
+  route('PUT', /^fiscal\/(\d+)$/, async ({ db, user, params, body }) => success(await saveFiscal(db, user, body, target(params))), uploadLimit),
+  route('POST', /^documents$/, async ({ db, user, body }) => success(await saveDocuments(db, user, body)), uploadLimit),
   route('GET', /^documents\/(\d+)\/download$/, async ({ db, user, params }) => {
     const file = (await download(db, user, target(params)));
     const filename = encodeURIComponent(file.filename).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16));
@@ -221,11 +206,7 @@ export function createApi(db, { publicOrigin, cashDuration = 60 * 60 * 1000 } = 
       await withConnection(db, async connection => {
         const user = await currentUser(connection, req.headers.cookie);
         const response = await selected.run({ db: connection, user, body, params: path.match(selected.pattern), query: url.searchParams,
-          ip: req.socket.remoteAddress || '', secure, cashDuration, authorization: req.headers.authorization, canStream: typeof res.write === 'function' });
-        if (response.notice) {
-          try { await dispatchWhatsApp(connection, response.notice.kind, response.notice.target); }
-          catch { console.error('Não foi possível processar o aviso do WhatsApp.'); }
-        }
+          ip: req.socket.remoteAddress || '', secure, cashDuration, canStream: typeof res.write === 'function' });
         const headers = { ...standard, 'Content-Type': 'application/json; charset=utf-8', ...response.headers };
         if (response.stream) {
           const abort = new AbortController();

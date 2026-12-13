@@ -57,14 +57,13 @@ export function CatalogDetail({ kind, id, user, navigate }: { kind: CatalogKind;
     </div>
   </>;
 }
-function PhoneField({ name, label, value = '', error, onEdit }: {
-  name: 'phone' | 'otherPhone'; label: string; value?: string; error?: Error; onEdit?: (value: string) => void;
+function PhoneField({ name, label, value = '', error }: {
+  name: 'phone' | 'otherPhone'; label: string; value?: string; error?: Error;
 }) {
   return <Field name={name} label={label} type="tel" autoComplete="tel-national"
     defaultValue={phoneLabel(value)} error={error} onChange={event => {
       const input = event.currentTarget;
       input.value = phoneLabel(input.value.replace(/^[\s(]*\+\s*55/, ''));
-      onEdit?.(input.value.replace(/\D/g, ''));
     }}/>;
 }
 
@@ -88,7 +87,6 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
   const write = useReplayableWrite();
   const setDirty = useUnsavedForm();
   const person = row && 'personType' in row ? row : undefined;
-  const [whatsappOptIn, setWhatsAppOptIn] = useState(Boolean(person?.whatsapp_phone && person.whatsapp_phone === person.phone));
   const piece = row && 'price' in row ? row : undefined;
   const [type, setType] = useState(person?.personType ?? 'PF');
   const writable = can(user, kind + '.write');
@@ -107,9 +105,7 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
     <form className="stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, async data => {
       const values = Object.fromEntries(data);
       const body = kind === 'parts' ? { ...values, price: moneyValue(data.get('price'), 'price'), cost: moneyValue(data.get('cost'), 'cost', true) } : values;
-      const saved = await write<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', {
-        ...body, ...(kind === 'clients' ? { whatsappOptIn } : {}), version: row?.version
-      });
+      const saved = await write<CatalogRecord>(kind + (row ? '/' + row.id : ''), row ? 'PUT' : 'POST', { ...body, version: row?.version });
       setDirty(false);
       onSaved(saved, { clients:'Cliente salvo com sucesso.', suppliers:'Fornecedor salvo com sucesso.', parts:'Peça salva com sucesso.' }[kind]);
     }, '')}>
@@ -125,14 +121,11 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
         </> : <>
           <Field name="personType" label="Tipo de pessoa" defaultValue={type} options={[option('PF','Pessoa física'),option('PJ','Pessoa jurídica')]} onChange={event => setType(event.target.value)} error={action.error}/>
           <TaxIdField key={type} kind={type} value={person?.personType === type ? person.taxId : undefined} error={action.error}/>
-          <PhoneField name="phone" label="Telefone principal" value={person?.phone} error={action.error}
-            onEdit={number => { if (number !== person?.whatsapp_phone) setWhatsAppOptIn(false); }}/>
+          <PhoneField name="phone" label="Telefone principal" value={person?.phone} error={action.error}/>
           <PhoneField name="otherPhone" label="Telefone alternativo" value={person?.otherPhone} error={action.error}/>
           <Field name="email" label="E-mail" defaultValue={person?.email} error={action.error} type="email"/>
           <Field name="address" label="Endereço" defaultValue={person?.address} error={action.error} maxLength={500}/>
           <Field name="notes" label="Observações" defaultValue={person?.notes} error={action.error} multiline/>
-          {kind === 'clients' && <label className="check full"><input type="checkbox" checked={whatsappOptIn}
-            onChange={event => setWhatsAppOptIn(event.target.checked)}/> Cliente autorizou avisos de serviço e nota fiscal pelo WhatsApp do telefone principal</label>}
         </>}
       </fieldset>
       <FormStatus action={action}/>

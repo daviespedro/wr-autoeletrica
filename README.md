@@ -42,7 +42,7 @@ Em **Recibos**, crie um rascunho pelo menu ou por um serviço concluído. Preenc
 
 Em **Fiscal**, use **Salvar rascunho** quando os dados ainda estiverem incompletos. Filtre por **Rascunhos** para retomar e por **Arquivados** para recuperar registros. Ao registrar a nota, os dados e os arquivos são salvos juntos. Adicione ou remova arquivos antes de salvar, até três PDF ou XML de 5 MB por operação. Em **Documentos**, vincule um original avulso a uma nota ou serviço, edite categoria e vínculos, arquive e restaure arquivos. Os anexos salvos também podem ser removidos da exibição ativa e restaurados pela nota. A segunda via baixa o arquivo original.
 
-Em **Caixa**, confirme o saldo inicial uma vez. Registre entradas e saídas independentes de serviços e notas. Para corrigir uma movimentação confirmada, use **Estornar** e informe o motivo. Os dois lançamentos permanecem no histórico. O botão de WhatsApp registra a abertura manual da conversa com texto preenchido. A conversa é enviada pelo operador.
+Em **Caixa**, confirme o saldo inicial uma vez. Registre entradas e saídas independentes de serviços e notas. Para corrigir uma movimentação confirmada, use **Estornar** e informe o motivo. Os dois lançamentos permanecem no histórico.
 
 Em **Caixa geral**, consulte o saldo acumulado, as entradas, as saídas e todo o histórico. Em **Caixa do dia** ou **Caixa do mês**, selecione o período e use o botão de impressão. O fechamento inclui saldo anterior, abertura quando aplicável, entradas, saídas, saldo final e todos os lançamentos daquele período. O diálogo do navegador permite salvar em PDF.
 
@@ -75,7 +75,7 @@ O lava-rápido usa JSON versionado no navegador e não possui migrações SQL. A
 ## Integrações e decisões
 
 - **Fiscal.** A versão arquiva notas emitidas externamente e permite baixar seus originais. Para avaliar emissão ou consulta automática, confirme município, regime, emissor usado, tipos fiscais de peças e serviços, acesso a homologação, certificados e responsabilidade com a contabilidade. A viabilidade e o custo dependem dessas respostas. [Documentação técnica do Portal Nacional da NFS-e](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual/)
-- **WhatsApp.** Para avaliar a automação, primeiro confirme titularidade e número remetente. O número informado tem mais dígitos do que o formato brasileiro esperado com DDD. A proposta usa a plataforma oficial, autorização de contato registrada, modelos de utilidade aprovados para serviço concluído e documento disponível e destinatários de teste. Orce pelo país do destinatário, categoria do modelo, volume e eventual provedor. Depois de aprovado, o envio precisa de fila durável, registro de entrega e deduplicação por evento e destinatário. [Documentação da plataforma](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/) · [Política de mensagens](https://whatsappbusiness.com/policy/) · [Informações de cobrança](https://whatsappbusiness.com/resources/faq/)
+- **WhatsApp.** No serviço concluído ou na nota com arquivo disponível, clique em **Abrir conversa no WhatsApp**. A conversa abre no número do cadastro com uma mensagem pronta. Revise e envie pelo WhatsApp. O histórico registra a abertura da conversa.
 - **Decisões em aberto.** Portal do cliente, cadastro de veículo e placa, correção de serviço após conclusão, estoque e acesso fiscal de ALEMAR aguardam confirmação. CPF/CNPJ do cliente e do fornecedor é opcional e validado quando preenchido. A obrigatoriedade por operação e o salvamento contínuo durante a digitação aguardam regra da oficina. O CNPJ aceita os formatos numérico e alfanumérico. [Cálculo dos dígitos verificadores da Receita Federal](https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/documentos-tecnicos/cnpj)
 
 ## Verificação
@@ -122,18 +122,3 @@ O navegador compacta anexos com gzip quando há redução no envio. Fotos també
 Quando o lote compactado e codificado passa de 4.200.000 bytes, o navegador avisa antes de iniciar o envio. Salve a nota com parte dos arquivos, abra-a e use **Adicionar arquivos** para completar o lote.
 
 O backup JSON inclui o conteúdo dos anexos e os novos registros. Em ambiente online, a autenticação fica no Supabase, e os perfis precisam ser vinculados às contas do projeto de destino. Trate o JSON como arquivo privado. Os backups automáticos do PostgreSQL do Supabase não incluem os arquivos do Storage. [Backups do Supabase](https://supabase.com/docs/guides/platform/backups)
-
-## Avisos automáticos por WhatsApp
-
-O aviso é preparado quando um serviço é concluído ou uma nota registrada passa a ter um anexo fiscal ativo. Marque a autorização no cadastro do cliente após a permissão para receber os avisos no celular principal. Ao trocar o número, confirme a autorização para o novo contato. O sistema confere a autorização e a disponibilidade do registro novamente antes de enviar.
-
-1. No Supabase existente, aplique [whatsapp.sql](supabase/whatsapp.sql) antes de publicar. SQLite recebe a migração ao iniciar.
-2. No WhatsApp Business da Meta, vincule o número da oficina e aprove dois modelos de utilidade em português do Brasil, cada um com um parâmetro posicional no corpo. Exemplos de texto para aprovação:
-   - **wr_servico_concluido**. Seu serviço nº {{1}} na WR Autoelétrica e Mecânica foi concluído. Responda a esta mensagem para combinar a retirada.
-   - **wr_nota_disponivel**. A nota fiscal nº de registro {{1}} do seu atendimento na WR Autoelétrica e Mecânica está disponível. Responda a esta mensagem para solicitar a via.
-3. Configure no servidor as variáveis `WR_WHATSAPP_*` indicadas no [.env.example](.env.example). Use o ID do telefone fornecido pela Meta e um token de servidor com a permissão `whatsapp_business_messaging`. Mantenha `WR_WHATSAPP_ENABLED=false` até conferir o remetente, os modelos e o destinatário de teste. Configure também `CRON_SECRET` para a rota agendada.
-4. Ative com `WR_WHATSAPP_ENABLED=true` e publique. Teste com um cadastro autorizado para receber as mensagens. As ações concluídas antes da ativação ficam fora do envio automático.
-
-O envio é tentado após a gravação. A rotina diária `/api/whatsapp/dispatch` também processa pendências, até três avisos por execução. Respostas HTTP 429 da Meta permitem até três tentativas no total. Em falha com resultado incerto, confira a conversa antes de enviar manualmente. O status **Aceito pelo WhatsApp** confirma que a Meta recebeu a solicitação de envio. Os avisos contêm a referência do serviço ou registro fiscal. A via continua disponível no sistema.
-
-[WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)
