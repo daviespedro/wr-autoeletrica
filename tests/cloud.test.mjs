@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { Readable } from 'node:stream';
 import { PGlite } from '@electric-sql/pglite';
@@ -10,6 +10,7 @@ import { fiscalPermissions, ownerPermissions } from '../server/auth.mjs';
 import { now, openDatabase } from '../server/db.mjs';
 import { postgresConnection } from '../server/postgres.mjs';
 import { importBackup, streamBackup } from '../server/backup.mjs';
+import { documentBytes } from '../server/document-storage.mjs';
 
 const schema = await readFile(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 const requestReceipts = await readFile(new URL('../supabase/request_receipts.sql', import.meta.url), 'utf8');
@@ -104,6 +105,17 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal((await call('cash','GET',null,mavi.cookie)).status,403);
     assert.equal((await call('cash','GET',null,manager.cookie)).body.field,'reauth');
     await staff('cash/unlock','POST',{password});
+    await staff('cash/opening','POST',{amount:10000,date:'2026-11-30'});
+    for (const [date, kind, amount] of [
+      ['2026-11-30','entrada',25000], ['2026-12-01','entrada',30000], ['2026-12-01','saída',5000]
+    ]) await staff('cash/entries','POST',{date,kind,amount,description:'QA',requestKey:randomUUID()});
+    assert.equal((await staff('cash')).balance,60000);
+    const closing = await staff('cash/closing?mode=month&date=2026-12');
+    assert.equal(closing.openingBalance,35000);
+    assert.equal(closing.credits,30000);
+    assert.equal(closing.debits,5000);
+    assert.equal(closing.balance,60000);
+    assert.equal((await staff('cash/closing?mode=day&date=2026-12-02')).rows.length,0);
     const client = await staff('clients','POST',{name:'Cliente Exemplo',personType:'PF'});
     const vehicle = await staff('vehicles','POST',{cliente_id:client.id,placa:'abc1d23',modelo:'Modelo Exemplo'});
     assert.equal(vehicle.placa,'ABC1D23');
@@ -191,6 +203,46 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     for (const file of withFile.attachments) await fiscal('quotes/'+created.id+'/documents/'+file.id,'DELETE',{});
     assert.equal(objects.size,3);
     assert.deepEqual((await fiscal('quotes/'+created.id)).attachments,[]);
+
+    const largeFiles = Array.from({length:4}, (_, i) => {
+      const bytes = Buffer.concat([Buffer.from('%PDF-1.4\n'),randomBytes(1800000),Buffer.from('\n%%EOF\n')]);
+      return { name:'nota-amostra-'+i+'.pdf', category:'Nota fiscal', data:bytes.toString('base64') };
+    });
+    const previous = process.env.WR_STORAGE_LIMIT_BYTES;
+    process.env.WR_STORAGE_LIMIT_BYTES = '2500000';
+    try {
+      const rejected = await call('fiscal','POST',{clientId:client.id,attachmentOnly:true,files:largeFiles.slice(0,2)},mavi.cookie);
+      assert.equal(rejected.status,413); // Limite da requisição antes de chegar ao Storage.
+      const first = await fiscal('fiscal','POST',{clientId:client.id,attachmentOnly:true,files:[largeFiles[0]]});
+      const full = await call('documents','POST',{clientId:client.id,fiscalId:first.id,files:[largeFiles[1]]},mavi.cookie);
+      assert.equal(full.status,409);
+      const mediumFiles = largeFiles.slice(1,3).map(file => ({
+        ...file, data:Buffer.concat([Buffer.from(file.data,'base64').subarray(0,450000),Buffer.from('\n%%EOF\n')]).toString('base64')
+      }));
+      const rolledBack = await call('documents','POST',{clientId:client.id,fiscalId:first.id,files:mediumFiles},mavi.cookie);
+      assert.equal(rolledBack.status,409);
+      assert.equal((await fiscal('fiscal/'+first.id)).attachments.length,1);
+      assert.equal(objects.size,4);
+    } finally {
+      if (previous === undefined) delete process.env.WR_STORAGE_LIMIT_BYTES;
+      else process.env.WR_STORAGE_LIMIT_BYTES = previous;
+    }
+    for (const file of largeFiles.slice(1)) await fiscal('fiscal','POST',{clientId:client.id,attachmentOnly:true,files:[file]});
+    const largeChunks = [];
+    await streamBackup(db, {id:backup.records.users[0].id}, now(), async chunk => {largeChunks.push(chunk);});
+    const largeJson = largeChunks.join('');
+    assert.ok(Buffer.byteLength(largeJson) >= 9600000);
+    const isolated = await makePostgres();
+    try {
+      const restored = postgresConnection(isolated, cloud);
+      await importBackup(restored, JSON.parse(largeJson));
+      const restoredNotes = await restored.prepare('SELECT id FROM fiscal ORDER BY id').all();
+      assert.equal(restoredNotes.length,4);
+      const restoredDocs = await restored.prepare('SELECT * FROM documents ORDER BY id').all();
+      for (const [i,row] of restoredDocs.entries()) {
+        assert.equal((await documentBytes(restored,row)).toString('base64'),largeFiles[i].data);
+      }
+    } finally { await isolated.close(); }
   } finally {
     sqlite.close();
     await raw.close();

@@ -13,8 +13,8 @@ const opening = async db => (await db.prepare('SELECT o.*,u.name AS author FROM 
 export async function cashSummary(db, user) {
   cashAccess(user, 'cash.read');
   const start = (await opening(db));
-  const totals = (await db.prepare(`SELECT coalesce(sum(amount) FILTER(WHERE kind='entrada'),0) AS credits,
-    coalesce(sum(amount) FILTER(WHERE kind='saída'),0) AS debits FROM cash_entries`).get());
+  const totals = (await db.prepare(`SELECT CAST(coalesce(sum(amount) FILTER(WHERE kind='entrada'),0) AS BIGINT) AS credits,
+    CAST(coalesce(sum(amount) FILTER(WHERE kind='saída'),0) AS BIGINT) AS debits FROM cash_entries`).get());
   return { opening: start, ...totals, balance: (start?.amount ?? 0) + totals.credits - totals.debits };
 }
 const entryDetails = `SELECT e.id,e.kind,e.amount,e.date,e.description,e.serviceId,e.documentId,e.reversalOf,e.createdAt,
@@ -30,10 +30,10 @@ export async function cashClosing(db, user, query) {
   const to = kind === 'day' ? from : new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
   return (await withTransaction(db, async () => {
     const start = (await opening(db));
-    const balanceBefore = (await db.prepare(`SELECT coalesce(sum(CASE kind WHEN 'entrada' THEN amount ELSE -amount END),0) AS amount
+    const balanceBefore = (await db.prepare(`SELECT CAST(coalesce(sum(CASE kind WHEN 'entrada' THEN amount ELSE -amount END),0) AS BIGINT) AS amount
       FROM cash_entries WHERE date<?`).get(from)).amount;
-    const totals = (await db.prepare(`SELECT coalesce(sum(amount) FILTER(WHERE kind='entrada'),0) AS credits,
-      coalesce(sum(amount) FILTER(WHERE kind='saída'),0) AS debits FROM cash_entries WHERE date BETWEEN ? AND ?`).get(from, to));
+    const totals = (await db.prepare(`SELECT CAST(coalesce(sum(amount) FILTER(WHERE kind='entrada'),0) AS BIGINT) AS credits,
+      CAST(coalesce(sum(amount) FILTER(WHERE kind='saída'),0) AS BIGINT) AS debits FROM cash_entries WHERE date BETWEEN ? AND ?`).get(from, to));
     const previous = balanceBefore + (start && start.date < from ? start.amount : 0);
     const opened = start && start.date >= from && start.date <= to ? start : null;
     const openingInPeriod = opened?.amount ?? 0;

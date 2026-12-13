@@ -36,7 +36,7 @@ export async function storeDocument(db, item, group, staged) {
   const encoding = packed === item.contents ? 'identity' : 'gzip';
   const cap = Number(process.env.WR_STORAGE_LIMIT_BYTES ?? DEFAULT_LIMIT);
   check(Number.isSafeInteger(cap) && cap > 0, 'Limite de arquivos inválido no servidor.', 'files', 503);
-  const { total } = await db.prepare('SELECT coalesce(sum(storageBytes), 0) AS total FROM documents WHERE storagePath IS NOT NULL').get();
+  const { total } = await db.prepare('SELECT CAST(coalesce(sum(storageBytes), 0) AS BIGINT) AS total FROM documents WHERE storagePath IS NOT NULL').get();
   check(total + packed.length <= cap, 'Limite de arquivos da oficina atingido.', 'files', 409);
   const safeName = item.filename.normalize('NFKD').replace(/[^\w.-]+/g, '-').slice(-110);
   const path = group + '/' + randomUUID() + '-' + safeName + (encoding === 'gzip' ? '.gz' : '');

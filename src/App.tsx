@@ -48,12 +48,25 @@ function WorkshopApp() {
   const [passwordLink, setPasswordLink] = useState(currentPasswordLink);
   const action = useAction();
   const unsaved = useRef(new Set<symbol>());
+  const tabs = useRef<BroadcastChannel | null>(null);
+  const sessionRevision = useRef(0);
   const historyIndex = useRef<number>(history.state?.wrIndex ?? 0);
   const confirmLeave = useCallback(() => unsaved.current.size === 0 ||
     window.confirm('Há alterações sem salvar. Deseja sair desta tela e descartá-las?'), []);
   const refresh = useCallback(async () => {
-    try { setSession(await api<Session>('session')); setSessionError(undefined); }
-    catch (error) { setSessionError(error as Error); }
+    const revision = ++sessionRevision.current;
+    try {
+      const updated = await api<Session>('session');
+      if (revision !== sessionRevision.current) return;
+      setSession(updated);
+      setSessionError(undefined);
+    } catch (error) {
+      if (revision === sessionRevision.current) setSessionError(error as Error);
+    }
+  }, []);
+  const invalidateSession = useCallback(() => {
+    sessionRevision.current++;
+    setSession(previous => previous ? { ...previous, user: null } : previous);
   }, []);
   const navigate = useCallback((to: string, message = '') => {
     if (currentPath() !== to) {
@@ -63,12 +76,22 @@ function WorkshopApp() {
     setPath(to); setFlash(message); window.scrollTo(0,0);
     requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
   }, [confirmLeave]);
-  const setCash = useCallback((value: number) => {
+  const setCash = useCallback((value: number, syncTabs = false) => {
     setSession(previous => previous?.user ? { ...previous, user: { ...previous.user, cashUntil: value } } : previous);
+    if (syncTabs) tabs.current?.postMessage('session-changed');
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    const expired = () => { setSession(previous => previous ? { ...previous, user: null } : previous); };
+    const focused = () => { void refresh(); };
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('wr-session') : null;
+    tabs.current = channel;
+    if (channel) channel.onmessage = event => {
+      if (event.data === 'logout') {
+        invalidateSession();
+        void refresh();
+      }
+      if (event.data === 'session-changed') void refresh();
+    };
     const hashChange = () => setPasswordLink(currentPasswordLink());
     history.replaceState({ ...history.state, wrIndex: historyIndex.current }, '');
     const pop = () => {
@@ -93,19 +116,23 @@ function WorkshopApp() {
       event.preventDefault();
       navigate(anchor.pathname);
     };
-    window.addEventListener('wr-session-expired', expired);
+    window.addEventListener('wr-session-expired', invalidateSession);
+    window.addEventListener('focus', focused);
     window.addEventListener('popstate', pop);
     window.addEventListener('click', follow);
     window.addEventListener('hashchange', hashChange);
     window.addEventListener('beforeunload', unload);
     return () => {
-      window.removeEventListener('wr-session-expired', expired);
+      channel?.close();
+      tabs.current = null;
+      window.removeEventListener('wr-session-expired', invalidateSession);
+      window.removeEventListener('focus', focused);
       window.removeEventListener('popstate', pop);
       window.removeEventListener('click', follow);
       window.removeEventListener('hashchange', hashChange);
       window.removeEventListener('beforeunload', unload);
     };
-  }, [confirmLeave, navigate]);
+  }, [confirmLeave, invalidateSession, navigate, refresh]);
   const cashUntil = session?.user?.cashUntil;
   useEffect(() => {
     if (!cashUntil) return;
@@ -119,7 +146,7 @@ function WorkshopApp() {
   const online = session.authMode === 'supabase';
   const activeLink = passwordLink?.type === 'invite' || online ? passwordLink : undefined;
   if (activeLink || !session.user) return <Login key={activeLink?.token} online={online} invite={activeLink?.token} linkType={activeLink?.type}
-    onDone={() => { setPasswordLink(undefined); setPath(currentPath()); void refresh(); }}/>;
+    onDone={() => { setPasswordLink(undefined); setPath(currentPath()); tabs.current?.postMessage('session-changed'); void refresh(); }}/>;
   const user = session.user;
   const selected = path === '/' ? '/' : '/' + path.split('/')[1];
   return <div className="app-shell">
@@ -136,7 +163,7 @@ function WorkshopApp() {
         <Link className="nav-link" to="/senha"><KeyRound size={17}/>Minha senha</Link>
         <button className="nav-link" disabled={action.pending} onClick={() => void action.run(async () => {
           if (!confirmLeave()) return;
-          await api('logout', 'POST'); unsaved.current.clear(); navigate('/'); setSession({ ...session, user: null });
+          await api('logout', 'POST'); unsaved.current.clear(); navigate('/'); invalidateSession(); tabs.current?.postMessage('logout');
         }, '')}><LogOut size={17}/>Sair</button>
         <Notice error={action.error}/>
       </div>
@@ -151,7 +178,7 @@ function WorkshopApp() {
 }
 function Route({ path, user, company, navigate, refresh, setCash }: {
   path: string; user: SessionUser; company: string;
-  navigate: (path: string, message?: string) => void; refresh: () => void; setCash: (value: number) => void;
+  navigate: (path: string, message?: string) => void; refresh: () => void; setCash: (value: number, syncTabs?: boolean) => void;
 }) {
   const denied = <><Heading title="Acesso negado"/><Link className="secondary" to="/">Voltar ao painel</Link></>;
   const missing = <><Heading title="Página não encontrada"/><Link className="secondary" to="/">Voltar ao painel</Link></>;

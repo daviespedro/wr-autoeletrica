@@ -8,18 +8,18 @@ import { currency } from '../lib/format';
 import { DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
-export function Cash({ user, setCash }: { user: SessionUser; setCash: (value: number) => void }) {
+export function Cash({ user, setCash }: { user: SessionUser; setCash: (value: number, syncTabs?: boolean) => void }) {
   const action = useAction();
   const unlocked = user.cashUntil > Date.now();
   return <><Heading title="Caixa"/>{unlocked ?
     <div className="stack"><div className="toolbar no-print">
       <p className="muted">Sessão de caixa até {new Intl.DateTimeFormat('pt-BR',{ timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(user.cashUntil))}</p>
-      <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => { await api('cash/lock', 'POST'); setCash(0); }, '')}><LockKeyhole size={16}/>Bloquear caixa</button>
+      <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => { await api('cash/lock', 'POST'); setCash(0, true); }, '')}><LockKeyhole size={16}/>Bloquear caixa</button>
     </div><FormStatus action={action}/>
     <Ledger user={user} relock={() => setCash(0)}/></div> :
     <form className="panel stack" onSubmit={event => action.submit(event, async data => {
       const result = await api<{ cashUntil: number }>('cash/unlock', 'POST', { password: data.get('password') });
-      setCash(result.cashUntil);
+      setCash(result.cashUntil, true);
     }, '')}>
       <h2>Revalide sua senha</h2>
       <p className="muted">O caixa fica disponível por uma hora após a confirmação.</p>

@@ -1,5 +1,20 @@
 # Revisão de entrega da WR Autoelétrica
 
+## Rodada complementar de 13/12/2026
+
+| Área | Resultado |
+| --- | --- |
+| Duas sessões e perfis | Usei dois perfis fictícios em sessões separadas. Um cadastrou a cliente e o outro a encontrou no Fiscal. Convites e sessão lembrada por 30 dias funcionaram. O perfil fiscal foi bloqueado no Caixa e em Usuários. Ao editar o mesmo cadastro em duas sessões, a segunda recebeu aviso de conflito e conseguiu carregar a versão atual após atualizar a página. |
+| Acesso entre abas | Reproduzi uma aba que continuava exibindo dados depois da saída em outra. Corrigi e testei novamente. Login, bloqueio do Caixa e saída se refletiram nas duas abas do mesmo navegador. A API devolveu HTTP 401 após a saída. |
+| Caixa e PostgreSQL | Conferi lançamentos concorrentes, mês com saldo anterior de R$ 350,00, dia sem movimento, rejeição de data anterior à abertura e estorno. A nova regressão encontrou agregados numéricos retornados como texto no PostgreSQL. Corrigi o cálculo e confirmei o saldo de R$ 600,00 na suíte. |
+| Cadastro e orçamento | Telefone móvel colado com +55, telefone fixo com DDD, nome com acento e CNPJ alfanumérico foram salvos. Testei arquivamento e reativação de cliente, busca paginada de 31 registros e clientes homônimos sem CPF. Removi um item e inseri outro com quantidade 1,5 e valor unitário de R$ 100,00. O PDF A4 apresentou R$ 150,00. |
+| Fiscal e WhatsApp | Testei em 390 px. Anexei PDF digital com nome longo, PDF digitalizado sintético e XML. Simulei perda de rede, aguardei o erro e reenviei com a seleção preservada. Os três baixaram com os mesmos bytes. Adicionei um JPG à nota e a foto ficou com 124.696 bytes em WebP. Arquivei e restaurei o PDF digitalizado. O link do WhatsApp foi conferido com o número e a mensagem fictícia, sem envio. |
+| Cota e backup maior | Corrigi a soma dos arquivos no PostgreSQL para medir a cota corretamente. A suíte testou rejeição acima da cota, ausência de anexos órfãos quando o lote falha e restauração de um JSON de mais de 9,6 MB com quatro anexos grandes, conferidos byte a byte. O ambiente usou PostgreSQL isolado e Storage simulado. |
+| Keep-alive real | A API pública estava saudável. O Supabase registrava a última atualização em 12/12 às 08h57, horário de São Paulo. No console do cron-job.org, o job de reserva mostrava última execução bem-sucedida e aviso de falha ativado. A chegada de um e-mail por falha real continua pendente. |
+| Contas reais | A consulta administrativa encontrou zero perfis de Alemar e Mavi no banco online, inclusive por nome. O teste do primeiro acesso real depende dos e-mails dos dois e da validação da conta em cada computador. |
+
+Ficam pendentes a impressão física na oficina, o acesso com contas reais, a confirmação do e-mail de falha, uma restauração em um Supabase separado com Auth real e as decisões comerciais e operacionais da seção final.
+
 Revisão feita em 12/12/2026. Usei uma base fictícia em memória, Chromium e a suíte do projeto. A suíte exercita SQLite e um ambiente PostgreSQL isolado com Auth e Storage simulados. O build e os 18 testes passaram. No projeto online, consultei a página e a API públicas e apliquei somente a migração aditiva, sem inserir clientes, orçamentos ou notas de teste.
 
 ## Resultado após as correções
