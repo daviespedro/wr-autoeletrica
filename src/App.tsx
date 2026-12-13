@@ -37,6 +37,7 @@ const currentPasswordLink = () => {
   if (recovery) return { token: recovery, type: 'recovery' as const };
 };
 const currentPath = () => location.pathname.replace(/\/$/, '') || '/';
+const mobileDrawerQuery = 'screen and (width < 768px)';
 export default function App() {
   return <><ConnectionBanner/><WorkshopApp/></>;
 }
@@ -45,16 +46,35 @@ function WorkshopApp() {
   const [sessionError, setSessionError] = useState<Error>();
   const [path, setPath] = useState(currentPath);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [hasDrawer, setHasDrawer] = useState(() => window.matchMedia(mobileDrawerQuery).matches);
+  const drawerOpen = hasDrawer && menuOpen;
   const [flash, setFlash] = useState('');
   const [passwordLink, setPasswordLink] = useState(currentPasswordLink);
   const action = useAction();
   const unsaved = useRef(new Set<symbol>());
   const menuButton = useRef<HTMLButtonElement>(null);
+  const drawerCloseButton = useRef<HTMLButtonElement>(null);
   const tabs = useRef<BroadcastChannel | null>(null);
   const sessionRevision = useRef(0);
   const historyIndex = useRef<number>(history.state?.wrIndex ?? 0);
   const confirmLeave = useCallback(() => unsaved.current.size === 0 ||
     window.confirm('Há alterações sem salvar. Deseja sair desta tela e descartá-las?'), []);
+  const closeMenu = () => {
+    setMenuOpen(false);
+    requestAnimationFrame(() => menuButton.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    const media = window.matchMedia(mobileDrawerQuery);
+    const update = () => {
+      setHasDrawer(media.matches);
+      setMenuOpen(false);
+    };
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useEffect(() => {
+    if (drawerOpen) drawerCloseButton.current?.focus({ preventScroll: true });
+  }, [drawerOpen]);
   const refresh = useCallback(async () => {
     const revision = ++sessionRevision.current;
     try {
@@ -154,19 +174,27 @@ function WorkshopApp() {
   const selected = path === '/' ? '/' : '/' + path.split('/')[1];
   return <div className="app-shell" onKeyDown={event => {
     if (event.key === 'Escape' && menuOpen && menuButton.current?.getClientRects().length) {
-      setMenuOpen(false);
-      menuButton.current.focus();
+      event.preventDefault();
+      closeMenu();
     }
   }}>
-    <a className="skip-link" href="#main">Pular para o conteúdo</a>
-    <header className="mobile-header no-print">
+    <a className="skip-link" href="#main" inert={drawerOpen}>Pular para o conteúdo</a>
+    <header className="mobile-header no-print" inert={drawerOpen}>
       <Link to="/"><Brand name={session.company.name}/></Link>
       <button ref={menuButton} type="button" className="secondary" aria-controls="sidebar" aria-expanded={menuOpen}
         onClick={() => setMenuOpen(open => !open)}>
         {menuOpen ? <X size={18} aria-hidden="true"/> : <Menu size={18} aria-hidden="true"/>} Menu
       </button>
     </header>
-    <aside id="sidebar" className="sidebar" data-open={menuOpen}>
+    {drawerOpen && <div className="sidebar-backdrop no-print" aria-hidden="true" onClick={closeMenu}/>}
+    <aside id="sidebar" className="sidebar" data-open={menuOpen} role={drawerOpen ? 'dialog' : undefined}
+      aria-modal={drawerOpen || undefined} aria-label={drawerOpen ? 'Menu da oficina' : undefined}>
+      {drawerOpen && <div className="drawer-heading no-print">
+        <strong>Menu</strong>
+        <button ref={drawerCloseButton} type="button" className="secondary" aria-label="Fechar menu" onClick={closeMenu}>
+          <X size={20} aria-hidden="true"/>
+        </button>
+      </div>}
       <Link className="sidebar-brand" to="/"><Brand name={session.company.name}/></Link>
       <nav className="nav" aria-label="Navegação principal">{menu.filter(item => !item.permission || can(user,item.permission) || (item.path === '/orcamentos' && can(user,'fiscal.read'))).map(item => {
         const active = selected === item.path || (selected === '/documentos' && item.path === '/fiscal');
@@ -183,7 +211,7 @@ function WorkshopApp() {
         <Notice error={action.error}/>
       </div>
     </aside>
-    <main id="main" tabIndex={-1} className="main"><div className="content">
+    <main id="main" tabIndex={-1} className="main" inert={drawerOpen}><div className="content">
       {flash && <div className="no-print mb-4"><Notice>{flash}</Notice></div>}
       <UnsavedForms.Provider value={unsaved.current}>
         <Route key={path} path={path} user={user} company={session.company.name} navigate={navigate} refresh={refresh} setCash={setCash}/>
