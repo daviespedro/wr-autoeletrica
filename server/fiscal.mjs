@@ -4,6 +4,7 @@ import { audit, now, today } from './db.mjs';
 import { decodeAttachment, documentBytes, storeDocument, withUploads } from './document-storage.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
+import { queueWhatsApp, whatsAppStatus } from './whatsapp.mjs';
 import { activeEntity, period } from './workshop.mjs';
 import { check, date, found, id, number, page, pick, search, str, version } from './validation.mjs';
 
@@ -37,8 +38,10 @@ async function record(db, target) {
 }
 export async function getFiscal(db, user, target) {
   allow(user, 'fiscal.read');
-  return (await record(db, target));
+  return { ...(await record(db, target)), whatsappStatus: await whatsAppStatus(db, 'fiscal', target) };
 }
+const hasInvoice = note => note.status === 'registrada' &&
+  note.attachments.some(item => !item.archived && item.category === 'Nota fiscal');
 export function files(input) {
   check(Array.isArray(input) && input.length <= 3, 'Envie até três arquivos por operação.', 'files');
   return input.map(item => {
@@ -122,8 +125,10 @@ export async function saveFiscal(db, user, body, target) {
   const uploads = files(body.files ?? []);
   if (attachmentOnly) check(uploads.length > 0, 'Selecione ao menos um arquivo.', 'files');
   return withUploads(db, staged => replayableWrite(db, user, 'fiscal/' + (target ?? 'new'), body, async () => {
+    let alreadyAvailable = false;
     if (target) {
       const current = (await record(db, target));
+      alreadyAvailable = hasInvoice(current);
       version(current, body.version);
       check(!current.archived, 'Reative a nota antes de editar.', undefined, 409);
       check(current.status !== 'registrada' || status === 'registrada', 'A nota já está registrada.', undefined, 409);
@@ -147,6 +152,7 @@ export async function saveFiscal(db, user, body, target) {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(...values, now())).lastInsertRowid);
     }
     for (const item of uploads) (await insertFile(db, item, clientId, serviceId, target, user, staged));
+    if (status === 'registrada' && !alreadyAvailable) await queueWhatsApp(db, 'fiscal', target);
     (await audit(db, user.id, 'fiscal.save', target));
     return (await record(db, target));
   }));
@@ -159,8 +165,10 @@ export async function saveDocuments(db, user, body) {
   const uploads = files(body.files);
   check(uploads.length, 'Selecione ao menos um arquivo.', 'files');
   return withUploads(db, staged => replayableWrite(db, user, 'documents', body, async () => {
+    let alreadyAvailable = false;
     if (fiscalId) {
       const note = (await record(db, fiscalId));
+      alreadyAvailable = hasInvoice(note);
       check(!note.archived && note.status === 'registrada' && note.clientId === clientId && (!serviceId || !note.serviceId || note.serviceId === serviceId),
         'A nota selecionada não corresponde aos vínculos informados.', 'fiscalId');
     } else {
@@ -169,6 +177,7 @@ export async function saveDocuments(db, user, body) {
     (await validateService(db, serviceId, clientId));
     const ids = [];
     for (const item of uploads) ids.push(await insertFile(db, item, clientId, serviceId, fiscalId, user, staged));
+    if (fiscalId && !alreadyAvailable && uploads.some(item => item.category === 'Nota fiscal')) await queueWhatsApp(db, 'fiscal', fiscalId);
     return { ids };
   }));
 }

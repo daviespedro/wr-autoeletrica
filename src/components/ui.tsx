@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Plus, Search } from 'lucide-react';
 import { ApiError, api, useQuery } from '../lib/api';
+import type { WhatsAppStatus } from '../lib/api';
 import { parseMoney, numberLabel } from '../lib/format';
 
 export const showDate = (date: string) => date.slice(0, 10).split('-').reverse().join('/');
@@ -136,6 +137,18 @@ export function SearchBar({ onSubmit, placeholder, dates, children }: {
     {children}<button className="secondary"><Search size={16}/>Buscar</button>
   </form>;
 }
+const whatsappStatuses: Record<WhatsAppStatus, string> = {
+  pending: 'Aviso automático aguardando envio.',
+  sending: 'Enviando aviso automático.',
+  accepted: 'Aviso aceito pelo WhatsApp.',
+  failed: 'O aviso automático falhou.',
+  uncertain: 'O envio não foi confirmado. Confira a conversa antes de reenviar.',
+  skipped: 'Envio cancelado. O registro ou a autorização mudou.'
+};
+export function WhatsAppNotice({ status }: { status?: WhatsAppStatus | null }) {
+  return status ? <p className="muted" role="status">{whatsappStatuses[status]}</p> : null;
+}
+
 export function Whatsapp({ client, event, serviceId, fiscalId, onOpen }: {
   client: number; event: string; serviceId?: number; fiscalId?: number; onOpen?: () => void;
 }) {

@@ -71,14 +71,15 @@ export function useQuery<T>(path: string | null) {
 export type Page<T> = { rows: T[]; more: boolean };
 export type SessionUser = { id: number; name: string; username: string; permissions: string[]; owner: boolean; cloud?: boolean; cashUntil: number };
 export type Company = { id: number; name: string; taxId: string; address: string; phone: string; email: string; version: number };
-export type Person = { id: number; name: string; personType: string; taxId?: string; phone: string; otherPhone: string; email: string; address: string; notes: string; archived: number; version: number };
+export type Person = { id: number; name: string; personType: string; taxId?: string; phone: string; otherPhone: string; email: string; address: string; notes: string; archived: number; version: number; whatsapp_phone?: string | null };
+export type WhatsAppStatus = 'pending' | 'sending' | 'accepted' | 'failed' | 'uncertain' | 'skipped';
 export type Part = { id: number; code: string; name: string; description: string; price: number; cost: number | null; supplierId: number | null; archived: number; version: number };
 export type Item = { partId: number; code: string; name: string; quantity: number; unitPrice: number; subtotal: number };
 export type Service = { id: number; clientId: number; clientName: string; date: string; description: string; status: string; labor: number; total: number; version: number;
-  cancelReason?: string; canceledAt?: string; snapshot?: { company: Company; client: Pick<Person,'name'|'taxId'|'phone'|'address'> }; items: Item[] };
+  cancelReason?: string; canceledAt?: string; snapshot?: { company: Company; client: Pick<Person,'name'|'taxId'|'phone'|'address'> }; items: Item[]; whatsappStatus?: WhatsAppStatus | null };
 export type Attachment = { id: number; filename: string; mime: string; size: number; category: string; clientName: string; clientId: number; fiscalId: number | null; serviceId: number | null; createdAt: string; archived: number; version: number };
 export type Fiscal = { id: number; clientId: number; clientName: string; serviceId: number | null; type: string; number: string; series: string; fiscalKey: string | null;
-  date: string; createdAt: string; amount: number | null; version: number; attachments: Attachment[]; archived: number; status: 'rascunho' | 'registrada' };
+  date: string; createdAt: string; amount: number | null; version: number; attachments: Attachment[]; archived: number; status: 'rascunho' | 'registrada'; whatsappStatus?: WhatsAppStatus | null };
 export type CashSummary = { opening: { amount: number; date: string; author: string } | null; balance: number; credits: number; debits: number };
 export type CashEntry = { id: number; kind: string; amount: number; date: string; description: string; author: string; serviceId?: number; documentId?: number; reversalOf?: number; reversedBy?: number };
 export const can = (user: SessionUser, permission: string) => user.permissions.includes(permission);

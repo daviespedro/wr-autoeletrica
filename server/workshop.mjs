@@ -2,6 +2,7 @@ import { allow, has } from './auth.mjs';
 import { audit, now } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
+import { queueWhatsApp, whatsAppStatus } from './whatsapp.mjs';
 import { check, date, email, found, id, number, page, phone, pick, search, str, taxId, version } from './validation.mjs';
 
 const tables = ['clients', 'suppliers', 'parts'];
@@ -71,12 +72,21 @@ export async function writeCatalog(db, user, table, target, body) {
       ];
     } else {
       const kind = pick(body.personType, ['PF', 'PJ'], 'personType');
+      const telephone = phone(body.phone);
       values = [
-        name, kind, taxId(body.taxId, kind), phone(body.phone), phone(body.otherPhone, 'otherPhone'), email(body.email),
+        name, kind, taxId(body.taxId, kind), telephone, phone(body.otherPhone, 'otherPhone'), email(body.email),
         str(body.address, 'address', { max: 500 }), str(body.notes, 'notes', { max: 2000 })
       ];
+      if (table === 'clients') {
+        const optedIn = body.whatsappOptIn === undefined
+          ? Boolean(previous?.whatsapp_phone && previous.whatsapp_phone === telephone)
+          : pick(body.whatsappOptIn, [true, false], 'whatsappOptIn');
+        check(!optedIn || /^[1-9]{2}9\d{8}$/.test(telephone), 'Informe um celular com DDD para autorizar o WhatsApp.', 'phone');
+        values.push(optedIn ? telephone : null);
+      }
     }
-    const fields = [...(table === 'parts' ? partFields : personFields), ...timestampFields];
+    const catalogFields = table === 'parts' ? partFields : personFields;
+    const fields = [...catalogFields, ...(table === 'clients' ? ['whatsapp_phone'] : []), ...timestampFields];
     const args = [...values, now(), user.id];
     if (target) {
       (await db.prepare(`UPDATE ${table} SET ${fields.map(field => field + '=?').join(',')},version=version+1 WHERE id=?`).run(...args, target));
@@ -150,7 +160,7 @@ async function readService(db, target) {
 }
 export async function getService(db, user, target) {
   allow(user, 'services.read');
-  return (await readService(db, target));
+  return { ...(await readService(db, target)), whatsappStatus: await whatsAppStatus(db, 'service', target) };
 }
 export async function saveService(db, user, body, target) {
   allow(user, 'services.write');
@@ -205,6 +215,7 @@ export async function serviceAction(db, user, target, action, body) {
       const snapshot = JSON.stringify({ company: (await company(db)), client });
       (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)
         .run(snapshot, time, user.id, time, target));
+      await queueWhatsApp(db, 'service', target);
     } else {
       check(row.status !== 'cancelado', 'Este serviço já foi cancelado.', undefined, 409);
       const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho', max: 600 });

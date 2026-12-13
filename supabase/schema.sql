@@ -192,6 +192,19 @@ CREATE TABLE IF NOT EXISTS request_receipts (
   response TEXT NOT NULL,
   PRIMARY KEY (actor, scope, request_key)
 );
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS whatsapp_phone TEXT;
+CREATE TABLE IF NOT EXISTS whatsapp_notices (
+  kind TEXT NOT NULL CHECK (kind IN ('service', 'fiscal')),
+  target INTEGER NOT NULL,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  phone TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at BIGINT NOT NULL,
+  provider_id TEXT,
+  PRIMARY KEY (kind, target)
+);
+CREATE INDEX IF NOT EXISTS whatsapp_notices_pending ON whatsapp_notices(status, next_at);
 CREATE OR REPLACE FUNCTION wr.touch_edited_at() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
 BEGIN
   IF TG_TABLE_NAME = 'clients' THEN

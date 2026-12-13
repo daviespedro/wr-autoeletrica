@@ -5,7 +5,7 @@ import { ApiError, api, can, useQuery, useReplayableWrite } from '../lib/api';
 import { useUnsavedForm } from '../lib/unsaved';
 import type { Attachment, Fiscal, Page, SessionUser } from '../lib/api';
 import { currency, fiscalTitle } from '../lib/format';
-import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Notice, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Notice, Pager, Picker, SearchBar, Whatsapp, WhatsAppNotice, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 const categories = ['Nota fiscal', 'Boleto', 'Outro'];
 export function FiscalList({ mode, user }: { mode: 'fiscal' | 'documents'; user: SessionUser }) {
@@ -111,6 +111,7 @@ function FiscalEditor({ id, user, mode, editing, navigate }: Parameters<typeof F
           </div>
         </div>)}</div> : <Empty>Para solicitar a via original, entre em contato com o emissor.</Empty>}
         {writable && <ArchiveAction mode="fiscal" row={note} label={note.archived ? 'Reativar nota' : note.status === 'rascunho' ? 'Arquivar rascunho' : 'Arquivar nota'} onSaved={result.reload}/>}
+        <WhatsAppNotice status={note.whatsappStatus}/>
         {!note.archived && note.status === 'registrada' && can(user, 'communication.write') && <Whatsapp client={note.clientId} fiscalId={note.id} event="documento disponibilizado"/>}
       </section>}
     </Load>

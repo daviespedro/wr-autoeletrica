@@ -158,6 +158,96 @@ test('reenvio de nota e anexos devolve os registros já salvos', async () => {
   } finally { app.db.close(); }
 });
 
+test('WhatsApp avisa após salvar, respeita autorização e evita reenvio incerto', async t => {
+  const app = setup();
+  const env = {
+    WR_WHATSAPP_ENABLED:'true', WR_WHATSAPP_TOKEN:'token-teste', WR_WHATSAPP_PHONE_ID:'1234',
+    WR_WHATSAPP_API_VERSION:'v27.0', WR_WHATSAPP_SERVICE_TEMPLATE:'wr_servico_concluido', WR_WHATSAPP_FISCAL_TEMPLATE:'wr_nota_disponivel',
+    CRON_SECRET:'cron-de-teste'
+  };
+  const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  const sent = [];
+  let outcome = 200;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://graph.facebook.com/v27.0/1234/messages');
+    assert.equal(options.headers.Authorization, 'Bearer token-teste');
+    sent.push(JSON.parse(options.body));
+    if (outcome === 0) throw Error('conexão interrompida');
+    return Response.json(outcome === 200 ? { messages:[{ id:'wamid.simulado' }] } : {}, { status:outcome });
+  });
+  try {
+    const { manager, fiscal } = await users(app);
+    const number = '(11) 99999-0000';
+    const client = await ok(manager,'clients','POST',{ name:'Cliente autorizou',personType:'PF',phone:number,whatsappOptIn:true });
+    const other = await ok(manager,'clients','POST',{ name:'Cliente sem autorização',personType:'PF',phone:number });
+    const draft = async clientId => ok(manager,'services','POST',{ clientId,date:day,description:'Revisão elétrica',labor:10,items:[] });
+    const complete = async service => ok(manager,'services/'+service.id+'/complete','POST',{ version:service.version });
+    const read = async service => ok(manager,'services/'+service.id);
+    await complete(await draft(other.id));
+    assert.equal(sent.length,0);
+    const service = await draft(client.id);
+    await complete(service);
+    assert.equal(sent[0].template.name,'wr_servico_concluido');
+    assert.equal(sent[0].to,'5511999990000');
+    assert.equal(sent[0].template.components[0].parameters[0].text,String(service.id));
+    assert.equal((await read(service)).whatsappStatus,'accepted');
+    const fiscalNote = { clientId:client.id, attachmentOnly:true, requestKey:randomUUID(), files:[file('nota.xml',xml)] };
+    const invalid = await fiscal('fiscal','POST',{...fiscalNote,files:[file('incorreto.xml',Buffer.from('inválido'))]});
+    assert.equal(invalid.status,422);
+    assert.equal(sent.length,1);
+    const note = await ok(fiscal,'fiscal','POST',fiscalNote);
+    assert.equal((await ok(fiscal,'fiscal','POST',fiscalNote)).id,note.id);
+    await ok(fiscal,'documents','POST',{clientId:client.id,fiscalId:note.id,files:[file('adicional.xml',xml)]});
+    assert.equal(sent.length,2);
+    assert.equal(sent[1].template.name,'wr_nota_disponivel');
+    assert.equal((await ok(fiscal,'fiscal/'+note.id)).whatsappStatus,'accepted');
+
+    outcome = 429;
+    const delayed = await draft(client.id);
+    await complete(delayed);
+    assert.equal((await read(delayed)).whatsappStatus,'pending');
+    assert.equal((await app.call('whatsapp/dispatch')).status,401);
+    const cron = () => app.call('whatsapp/dispatch','GET',undefined,'',{authorization:'Bearer cron-de-teste'});
+    assert.equal((await cron()).body.processed,0);
+    outcome = 0;
+    app.db.prepare("UPDATE whatsapp_notices SET next_at=0 WHERE kind='service' AND target=?").run(delayed.id);
+    assert.equal((await cron()).body.processed,1);
+    assert.equal((await read(delayed)).whatsappStatus,'uncertain');
+    assert.equal((await cron()).body.processed,0);
+    assert.equal(sent.length,4);
+
+    outcome = 429;
+    const optedOut = await draft(client.id);
+    await complete(optedOut);
+    await ok(manager,'clients/'+client.id,'PUT',{ ...client, whatsappOptIn:false });
+    app.db.prepare("UPDATE whatsapp_notices SET next_at=0 WHERE kind='service' AND target=?").run(optedOut.id);
+    assert.equal((await cron()).body.processed,1);
+    assert.equal((await read(optedOut)).whatsappStatus,'skipped');
+    assert.equal(sent.length,5);
+    const restoredContact = await ok(manager,'clients/'+client.id);
+    await ok(manager,'clients/'+client.id,'PUT',{ ...restoredContact, whatsappOptIn:true });
+    outcome = 200;
+    const pendingNote = await ok(fiscal,'fiscal','POST',{clientId:client.id,type:'NF-e',status:'rascunho',date:day,files:[file('rascunho.xml',xml)]});
+    assert.equal(sent.length,5);
+    await ok(fiscal,'fiscal/'+pendingNote.id,'PUT',{
+      clientId:client.id,type:'NF-e',number:'123',date:day,status:'registrada',version:pendingNote.version
+    });
+    assert.equal(sent.length,6);
+    process.env.WR_WHATSAPP_ENABLED = 'false';
+    const disabled = await draft(client.id);
+    await complete(disabled);
+    assert.equal((await read(disabled)).whatsappStatus,null);
+    assert.equal(sent.length,6);
+  } finally {
+    for (const [key,value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    app.db.close();
+  }
+});
+
 test('reenvio de cadastros, serviços e recibos preserva os IDs e a emissão', async () => {
   const app = setup();
   try {

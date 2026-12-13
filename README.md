@@ -120,3 +120,18 @@ O navegador compacta anexos com gzip quando há redução no envio. Fotos també
 Quando o lote compactado e codificado passa de 4.200.000 bytes, o navegador avisa antes de iniciar o envio. Salve a nota com parte dos arquivos, abra-a e use **Adicionar arquivos** para completar o lote.
 
 O backup JSON inclui o conteúdo dos anexos e os novos registros. Em ambiente online, a autenticação fica no Supabase, e os perfis precisam ser vinculados às contas do projeto de destino. Trate o JSON como arquivo privado. Os backups automáticos do PostgreSQL do Supabase não incluem os arquivos do Storage. [Backups do Supabase](https://supabase.com/docs/guides/platform/backups)
+
+## Avisos automáticos por WhatsApp
+
+O aviso é preparado quando um serviço é concluído ou uma nota registrada passa a ter um anexo fiscal ativo. Marque a autorização no cadastro do cliente após a permissão para receber os avisos no celular principal. Ao trocar o número, confirme a autorização para o novo contato. O sistema confere a autorização e a disponibilidade do registro novamente antes de enviar.
+
+1. No Supabase existente, aplique [whatsapp.sql](supabase/whatsapp.sql) antes de publicar. SQLite recebe a migração ao iniciar.
+2. No WhatsApp Business da Meta, vincule o número da oficina e aprove dois modelos de utilidade em português do Brasil, cada um com um parâmetro posicional no corpo. Exemplos de texto para aprovação:
+   - **wr_servico_concluido**. Seu serviço nº {{1}} na WR Autoelétrica e Mecânica foi concluído. Responda a esta mensagem para combinar a retirada.
+   - **wr_nota_disponivel**. A nota fiscal nº de registro {{1}} do seu atendimento na WR Autoelétrica e Mecânica está disponível. Responda a esta mensagem para solicitar a via.
+3. Configure no servidor as variáveis `WR_WHATSAPP_*` indicadas no [.env.example](.env.example). Use o ID do telefone fornecido pela Meta e um token de servidor com a permissão `whatsapp_business_messaging`. Mantenha `WR_WHATSAPP_ENABLED=false` até conferir o remetente, os modelos e o destinatário de teste. Configure também `CRON_SECRET` para a rota agendada.
+4. Ative com `WR_WHATSAPP_ENABLED=true` e publique. Teste com um cadastro autorizado para receber as mensagens. As ações concluídas antes da ativação ficam fora do envio automático.
+
+O envio é tentado após a gravação. A rotina diária `/api/whatsapp/dispatch` também processa pendências, até três avisos por execução. Respostas HTTP 429 da Meta permitem até três tentativas no total. Em falha com resultado incerto, confira a conversa antes de enviar manualmente. O status **Aceito pelo WhatsApp** confirma que a Meta recebeu a solicitação de envio. Os avisos contêm a referência do serviço ou registro fiscal. A via continua disponível no sistema.
+
+[WhatsApp Business Platform](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/)

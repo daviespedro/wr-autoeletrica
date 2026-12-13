@@ -1,7 +1,8 @@
 {
   "framework": "vite",
   "crons": [
-    { "path": "/api/keep-alive", "schedule": "0 11 * * *" }
+    { "path": "/api/keep-alive", "schedule": "0 11 * * *" },
+    { "path": "/api/whatsapp/dispatch", "schedule": "30 11 * * *" }
   ],
   "rewrites": [
     { "source": "/api/:wr_path((?!keep-alive$|dispatch$).+)", "destination": "/api/dispatch?__wr_path=:wr_path" },

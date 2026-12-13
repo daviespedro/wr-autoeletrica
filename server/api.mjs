@@ -10,8 +10,10 @@ import { lists, getFiscal, saveFiscal, saveDocuments, download, fileLimit, getDo
 import { company, writeCompany, listCatalog, getCatalog, writeCatalog, archiveCatalog, options, servicesList, getService, saveService, serviceAction } from './workshop.mjs';
 import { receiptsList, getReceipt, saveReceipt, receiptAction } from './receipts.mjs';
 import { HttpError, check, found, id, page, pick } from './validation.mjs';
+import { cronAuthorized, dispatchWhatsApp } from './whatsapp.mjs';
 
 const success = data => ({ data });
+const notify = (data, kind, target) => ({ data, notice: target ? { kind, target } : undefined });
 const withCookie = cookie => ({ data: {}, headers: { 'Set-Cookie': cookie } });
 const route = (method, pattern, run, max = 64 * 1024) => ({ method, pattern, run, max });
 const target = params => id(params[1], 'id');
@@ -76,6 +78,12 @@ const routes = [
     await db.prepare('SELECT 1 AS service').get();
     return success({ status: 'ok' });
   }),
+  route('GET', /^whatsapp\/dispatch$/, async ({ db, authorization }) => {
+    check(cronAuthorized(authorization), 'Não autorizado.', undefined, 401);
+    let processed = 0;
+    while (processed < 3 && await dispatchWhatsApp(db)) processed++;
+    return success({ processed });
+  }),
   route('GET', /^session$/, async ({ db, user }) => success({ user: publicUser(user), authMode: db.cloud ? 'supabase' : 'local', company: { name: user ? (await company(db)).name : 'WR Autoelétrica e Mecânica' } })),
   route('POST', /^login\/supabase$/, async ({ db, body, ip, secure }) => withCookie(await loginSupabase(db, body, ip, secure))),
   route('POST', /^login$/, async ({ db, body, ip, secure }) => withCookie((await login(db, body, ip, secure)))),
@@ -118,7 +126,10 @@ const routes = [
   route('POST', /^services$/, async ({ db, user, body }) => success((await saveService(db, user, body)))),
   route('GET', /^services\/(\d+)$/, async ({ db, user, params }) => success((await getService(db, user, target(params))))),
   route('PUT', /^services\/(\d+)$/, async ({ db, user, params, body }) => success((await saveService(db, user, body, target(params))))),
-  route('POST', /^services\/(\d+)\/(complete|cancel)$/, async ({ db, user, params, body }) => success((await serviceAction(db, user, target(params), params[2], body)))),
+  route('POST', /^services\/(\d+)\/(complete|cancel)$/, async ({ db, user, params, body }) => {
+    const row = await serviceAction(db, user, target(params), params[2], body);
+    return notify(row, 'service', params[2] === 'complete' ? row.id : null);
+  }),
   route('GET', /^receipts$/, async ({ db, user, query }) => success((await receiptsList(db, user, query)))),
   route('POST', /^receipts$/, async ({ db, user, body }) => success((await saveReceipt(db, user, body)))),
   route('GET', /^receipts\/(\d+)$/, async ({ db, user, params }) => success((await getReceipt(db, user, target(params))))),
@@ -136,9 +147,16 @@ const routes = [
     return success({ rows: rows.slice(0, limit), more: rows.length > limit });
   }),
   route('GET', /^fiscal\/(\d+)$/, async ({ db, user, params }) => success((await getFiscal(db, user, target(params))))),
-  route('POST', /^fiscal$/, async ({ db, user, body }) => success((await saveFiscal(db, user, body))), uploadLimit),
-  route('PUT', /^fiscal\/(\d+)$/, async ({ db, user, params, body }) => success((await saveFiscal(db, user, body, target(params)))), uploadLimit),
-  route('POST', /^documents$/, async ({ db, user, body }) => success((await saveDocuments(db, user, body))), uploadLimit),
+  route('POST', /^fiscal$/, async ({ db, user, body }) => {
+    const row = await saveFiscal(db, user, body);
+    return notify(row, 'fiscal', row.id);
+  }, uploadLimit),
+  route('PUT', /^fiscal\/(\d+)$/, async ({ db, user, params, body }) => {
+    const row = await saveFiscal(db, user, body, target(params));
+    return notify(row, 'fiscal', row.id);
+  }, uploadLimit),
+  route('POST', /^documents$/, async ({ db, user, body }) =>
+    notify(await saveDocuments(db, user, body), 'fiscal', Number(body.fiscalId)), uploadLimit),
   route('GET', /^documents\/(\d+)\/download$/, async ({ db, user, params }) => {
     const file = (await download(db, user, target(params)));
     const filename = encodeURIComponent(file.filename).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16));
@@ -200,7 +218,11 @@ export function createApi(db, { publicOrigin, cashDuration = 60 * 60 * 1000 } = 
       await withConnection(db, async connection => {
         const user = await currentUser(connection, req.headers.cookie);
         const response = await selected.run({ db: connection, user, body, params: path.match(selected.pattern), query: url.searchParams,
-          ip: req.socket.remoteAddress || '', secure, cashDuration, canStream: typeof res.write === 'function' });
+          ip: req.socket.remoteAddress || '', secure, cashDuration, authorization: req.headers.authorization, canStream: typeof res.write === 'function' });
+        if (response.notice) {
+          try { await dispatchWhatsApp(connection, response.notice.kind, response.notice.target); }
+          catch { console.error('Não foi possível processar o aviso do WhatsApp.'); }
+        }
         const headers = { ...standard, 'Content-Type': 'application/json; charset=utf-8', ...response.headers };
         if (response.stream) {
           const abort = new AbortController();
