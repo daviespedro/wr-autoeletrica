@@ -175,6 +175,7 @@ h3 { font-size: 17px; font-weight: 700; }
 }
 .invoice-file-remove:hover { background: #301b23; }
 .invoice-upload-actions { display: flex; justify-content: flex-end; border-top: 1px solid #29292f; padding-top: 17px; }
+.document-photo { max-width: 100%; max-height: 75vh; height: auto; object-fit: contain; border-radius: 12px; }
 .document {
   --paper: #fff;
   --ink: #202126;

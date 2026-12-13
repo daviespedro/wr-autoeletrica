@@ -24,6 +24,10 @@ async function history(db, user, params, query) {
   const services = has(user, 'services.read') ? (await servicesList(db, user, filter)) : null;
   const receipts = has(user, 'services.read') ? (await receiptsList(db, user, filter)) : null;
   const notes = has(user, 'fiscal.read') ? (await lists(db, user, 'fiscal', filter)) : null;
+  if (query.get('scope') === 'activities') {
+    return { services: services?.rows ?? [], notes: notes?.rows ?? [], receipts: receipts?.rows ?? [],
+      more: Boolean(services?.more || notes?.more || receipts?.more) };
+  }
   const documents = has(user, 'fiscal.read') ? (await lists(db, user, 'documents', filter)) : null;
   const { offset } = page(filter);
   const events = has(user, 'communication.write') ?
@@ -145,12 +149,14 @@ const routes = [
   route('POST', /^fiscal$/, async ({ db, user, body }) => success(await saveFiscal(db, user, body)), uploadLimit),
   route('PUT', /^fiscal\/(\d+)$/, async ({ db, user, params, body }) => success(await saveFiscal(db, user, body, target(params))), uploadLimit),
   route('POST', /^documents$/, async ({ db, user, body }) => success(await saveDocuments(db, user, body)), uploadLimit),
-  route('GET', /^documents\/(\d+)\/download$/, async ({ db, user, params }) => {
+  route('GET', /^documents\/(\d+)\/download$/, async ({ db, user, params, query }) => {
     const file = (await download(db, user, target(params)));
     const filename = encodeURIComponent(file.filename).replace(/['()*]/g, character => '%' + character.charCodeAt(0).toString(16));
+    const inline = query.get('view') === 'inline' && file.mime === 'application/pdf';
     return { bytes: file.contents, headers: {
-      'Content-Type': file.mime, 'Content-Length': file.size, 'Content-Security-Policy': "sandbox; default-src 'none'",
-      'Content-Disposition': "attachment; filename*=UTF-8''" + filename
+      'Content-Type': file.mime, 'Content-Length': file.size,
+      'Content-Security-Policy': inline ? "frame-ancestors 'none'" : "sandbox; default-src 'none'",
+      'Content-Disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + filename
     } };
   }),
   route('GET', /^cash\/closing$/, async ({ db, user, query }) => success((await cashClosing(db, user, query)))),

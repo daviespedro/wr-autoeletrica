@@ -1,10 +1,11 @@
 import { BackupDownload } from '../components/BackupDownload';
 import { useState } from 'react';
+import { MessageCircle } from 'lucide-react';
 import { api, can, useQuery, useReplayableWrite } from '../lib/api';
 import { useUnsavedForm } from '../lib/unsaved';
-import type { Company, Fiscal, Attachment, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
+import type { Company, Fiscal, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel, fiscalTitle, phoneLabel } from '../lib/format';
-import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, useAction, useList } from '../components/ui';
+import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, useAction, useList } from '../components/ui';
 
 export const catalogs = {
   clients: { title: 'Clientes', path: '/clientes', singular: 'cliente' },
@@ -136,12 +137,15 @@ function CatalogForm({ kind, user, row, onSaved }: { kind: CatalogKind; user: Se
 
 function History({ client, user }: { client: Person; user: SessionUser }) {
   const [page, setPage] = useState(1);
-  const result = useQuery<{ services: Service[]; notes: Fiscal[]; documents: Attachment[]; receipts: Receipt[]; events: { id: number; event: string; createdAt: string }[]; more: boolean }>(`clients/${client.id}/history?page=${page}`);
-  const communication = can(user, 'communication.write');
+  const result = useQuery<{ services: Service[]; notes: Fiscal[]; receipts: Receipt[]; more: boolean }>(`clients/${client.id}/history?scope=activities&page=${page}`);
+  const phone = [client.phone, client.otherPhone].find(value => /^[1-9]{2}\d{8,9}$/.test(value));
   return <section className="panel stack">
     <div className="toolbar">
       <h2>Histórico do cliente</h2>
-      {communication && (client.phone || client.otherPhone) && <Whatsapp client={client.id} event="contato" onOpen={result.reload}/>}
+      {can(user, 'communication.write') && (phone ?
+        <a className="secondary" href={'https://wa.me/55' + phone} target="_blank" rel="noreferrer">
+          <MessageCircle size={17} aria-hidden="true"/>WhatsApp do cliente
+        </a> : <p className="muted">Cadastre um telefone com DDD para abrir o WhatsApp.</p>)}
     </div>
     <Load {...result} retry={result.reload}>
       {can(user, 'services.read') && <div className="rows"><h3>Serviços</h3>{result.data?.services.length ? result.data.services.map(row => <div className="record" key={row.id}>
@@ -152,16 +156,10 @@ function History({ client, user }: { client: Person; user: SessionUser }) {
           <div><strong>Recibo #{row.id}</strong><p>{showDate(row.date)} · {row.status} · {currency(row.amount)}</p></div>
           <Link className="secondary" to={'/recibos/' + row.id}>Ver recibo</Link>
         </div>) : <Empty/>}</div>}
-      {can(user, 'fiscal.read') && <>
+      {can(user, 'fiscal.read') &&
         <div className="rows"><h3>Notas fiscais</h3>{result.data?.notes.length ? result.data.notes.map(row => <div className="record" key={row.id}>
           <div><strong>{fiscalTitle(row)}</strong><p>{showDate(row.date)}</p></div><Link className="secondary" to={'/fiscal/' + row.id}>Ver nota</Link>
-        </div>) : <Empty>Nenhuma nota neste histórico.</Empty>}</div>
-        <div className="rows"><h3>Documentos</h3>{result.data?.documents.length ? result.data.documents.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.filename}</strong><p>{row.category} · {showTime(row.createdAt)}</p></div><a href={`/api/documents/${row.id}/download`} className="secondary">Baixar original</a>
-        </div>) : <Empty>Nenhum arquivo neste histórico.</Empty>}</div>
-      </>}
-      {communication && <div className="rows"><h3>Comunicação</h3>{result.data?.events.length ? result.data.events.map(row =>
-        <div className="record" key={row.id}>Abertura manual · {row.event}<span className="muted">{showTime(row.createdAt)}</span></div>) : <Empty>Nenhuma abertura registrada.</Empty>}</div>}
+        </div>) : <Empty>Nenhuma nota neste histórico.</Empty>}</div>}
       <Pager page={page} setPage={setPage} more={result.data?.more}/>
     </Load>
   </section>;

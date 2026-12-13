@@ -122,6 +122,18 @@ function DownloadFile({ file }: { file: Attachment }) {
   if (file.archived) return null;
   return <a className="secondary" href={`/api/documents/${file.id}/download`}><Download size={16}/>Baixar original</a>;
 }
+function DocumentPreview({ file }: { file: Attachment }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const source = `/api/documents/${file.id}/download`;
+  if (file.mime === 'application/pdf') {
+    return <div><a className="primary" href={source + '?view=inline'} target="_blank" rel="noreferrer">
+      <FileText size={16} aria-hidden="true"/>Abrir PDF
+    </a></div>;
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mime)) return null;
+  return imageFailed ? <Notice error={new Error('Não foi possível abrir a foto. Tente baixar o original.')}/> :
+    <img className="document-photo" src={source} alt={file.filename} onError={() => setImageFailed(true)}/>;
+}
 function InvoiceAttachments({ note, onSaved }: { note?: Fiscal; onSaved: (id: number) => void }) {
   const action = useAction();
   const input = useRef<HTMLInputElement>(null);
@@ -284,13 +296,14 @@ function DocumentPage({ id, editing, user, navigate }: { id: number; editing?: b
   const writable = can(user,'fiscal.write');
   const base = '/documentos/' + id;
   return <><Heading title={editing ? 'Editar documento' : 'Documento'}/><div className="stack">
-    <div className="actions"><Link className="secondary" to={editing ? base : '/documentos'}>Voltar</Link>
+    <div className="actions"><Link className="secondary" to={editing ? base : file?.fiscalId ? '/fiscal/' + file.fiscalId : '/documentos'}>Voltar</Link>
       {file && writable && !file.archived && !editing && <Link className="secondary" to={base + '/editar'}>Editar documento</Link>}
     </div>
     <Load {...result} retry={result.reload}>
       {file && <section className="panel stack">
-        <div className="toolbar"><h2>{file.filename}</h2><DownloadFile file={file}/></div>
+        <div className="toolbar"><h2 className="break-all">{file.filename}</h2><DownloadFile file={file}/></div>
         <p>{file.clientName} · {file.category} · {showTime(file.createdAt)}{file.archived && ' · Arquivado'}</p>
+        {!editing && !file.archived && <DocumentPreview file={file}/>}
         {editing && !file.archived ? <form className="stack" onSubmit={event => action.submit(event, async data => {
           await api('documents/' + id, 'PUT', { ...Object.fromEntries(data), version: file.version });
           navigate(base, 'Documento atualizado.');

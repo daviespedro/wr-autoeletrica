@@ -241,10 +241,18 @@ test('nota externa e arquivos são atômicos e acessíveis com permissão fiscal
     assert.equal(downloaded.status,200);
     assert.match(downloaded.headers['Content-Disposition'], /attachment/);
     assert.deepEqual(downloaded.body,pdf);
+    assert.equal((await manager(url + '?view=inline')).status,403);
+    const preview = await fiscal(url + '?view=inline');
+    assert.match(preview.headers['Content-Disposition'], /^inline/);
+    assert.deepEqual(preview.body,pdf);
+    const xmlPreview = await fiscal('documents/' + fiscalRow.attachments[1].id + '/download?view=inline');
+    assert.match(xmlPreview.headers['Content-Disposition'], /^attachment/);
     assert.equal((await ok(fiscal,'fiscal/clients/' + client.id + '/communication')).rows.length,0);
     const message = await ok(fiscal,'clients/' + client.id + '/communication','POST',{ event:'documento disponibilizado', fiscalId:fiscalRow.id });
     assert.match(new URL(message.url).searchParams.get('text'), /A nota fiscal.*está disponível/);
     assert.equal((await ok(fiscal,'fiscal/clients/' + client.id + '/communication')).rows.length,1);
+    const visibleHistory = await ok(manager,'clients/' + client.id + '/history?scope=activities');
+    assert.deepEqual(Object.keys(visibleHistory).sort(), ['more','notes','receipts','services']);
 
     const attachmentOnly = { clientId:client.id, attachmentOnly:true };
     assert.equal((await fiscal('fiscal','POST',attachmentOnly)).body.field,'files');
