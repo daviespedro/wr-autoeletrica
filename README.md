@@ -122,3 +122,5 @@ O navegador compacta anexos com gzip quando há redução no envio. Fotos també
 Quando o lote compactado e codificado passa de 4.200.000 bytes, o navegador avisa antes de iniciar o envio. Salve a nota com parte dos arquivos, abra-a e use **Adicionar arquivos** para completar o lote.
 
 O backup JSON inclui o conteúdo dos anexos e os novos registros. Em ambiente online, a autenticação fica no Supabase, e os perfis precisam ser vinculados às contas do projeto de destino. Trate o JSON como arquivo privado. Os backups automáticos do PostgreSQL do Supabase não incluem os arquivos do Storage. [Backups do Supabase](https://supabase.com/docs/guides/platform/backups)
+
+No Mac de administração, execute `npm run cloud -- backup` com o ambiente online já configurado. O comando salva o JSON completo em `~/Library/Application Support/WR Autoeletrica/Backups`, com acesso restrito ao usuário local e fora do Git. Cada execução bem-sucedida gera um arquivo datado. Restaure a cópia com `npm run cloud -- import ARQUIVO.json` em um projeto Supabase separado e vazio.

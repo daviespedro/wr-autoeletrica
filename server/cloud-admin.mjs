@@ -1,19 +1,49 @@
-import { readFile } from 'node:fs/promises';
+import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { openPostgres } from './postgres.mjs';
 import { supabaseConfig } from './supabase.mjs';
-import { importBackup } from './backup.mjs';
+import { importBackup, streamBackup } from './backup.mjs';
 import { ownerPermissions, fiscalPermissions } from './auth.mjs';
 import { now } from './db.mjs';
 import { withConnection, withTransaction } from './persistence.mjs';
 
 const [command, ...args] = process.argv.slice(2);
+
+async function writeBackup(connection) {
+  const directory = resolve(homedir(), 'Library', 'Application Support', 'WR Autoeletrica', 'Backups');
+  await mkdir(directory, { recursive:true, mode:0o700 });
+  await chmod(directory, 0o700);
+  const exportedAt = now();
+  const path = resolve(directory, 'wr-backup-' + exportedAt.replace(/:/g, '-') + '.json');
+  const partial = path + '.partial';
+  const output = await open(partial, 'wx', 0o600);
+  try {
+    try {
+      await streamBackup(connection, { id:null }, exportedAt, chunk => output.writeFile(chunk));
+      await output.sync();
+    } finally {
+      await output.close();
+    }
+    await rename(partial, path);
+    console.log('Backup salvo em ' + path);
+  } finally {
+    await rm(partial, { force:true });
+  }
+}
+
 let db;
 try {
   if (!process.env.WR_DATABASE_URL) throw new Error('Configure WR_DATABASE_URL no terminal.');
+  if (command === 'backup' && !process.env.WR_DATABASE_CA && new URL(process.env.WR_DATABASE_URL).hostname.endsWith('.pooler.supabase.com')) {
+    process.env.WR_DATABASE_CA = await readFile(new URL('../supabase/prod-ca-2021.crt', import.meta.url), 'utf8');
+  }
   const cloud = supabaseConfig();
   db = openPostgres(process.env.WR_DATABASE_URL, cloud);
   await withConnection(db, async connection => {
-    if (command === 'import' && args.length === 1) {
+    if (command === 'backup' && !args.length) {
+      await writeBackup(connection);
+    } else if (command === 'import' && args.length === 1) {
       const records = JSON.parse(await readFile(args[0], 'utf8'));
       await importBackup(connection, records);
       console.log('Registros e arquivos restaurados no banco online.');
@@ -38,7 +68,7 @@ try {
       });
       console.log('Conta do Supabase vinculada ao perfil da WR.');
     } else {
-      throw new Error('Use npm run cloud -- import BACKUP.json ou npm run cloud -- link alemar|mavi UUID_DO_AUTH.');
+      throw new Error('Use npm run cloud -- backup, npm run cloud -- import BACKUP.json ou npm run cloud -- link alemar|mavi UUID_DO_AUTH.');
     }
   });
 } catch (error) {
