@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Building2, FileText, Gauge, KeyRound, LogOut, Package, Truck, UsersRound, Wallet, Wrench, ContactRound } from 'lucide-react';
+import { ArrowUpRight, Building2, CircleCheck, Clock3, FileText, Gauge, KeyRound, LogOut, Package, Truck, UsersRound, Wallet, Wrench, ContactRound } from 'lucide-react';
 import { api, can, useQuery } from './lib/api';
 import type { Fiscal, Service, SessionUser } from './lib/api';
-import { Add, Empty, Heading, Link, Load, Notice, showDate, useAction } from './components/ui';
+import { Add, Empty, Heading, Link, Load, Notice, showDate, showTime, useAction } from './components/ui';
 import { Brand, Login, Password, Users } from './pages/Account';
 import { Catalog, CatalogDetail, CompanyPage } from './pages/Catalog';
-import { Services, ServicePage } from './pages/Services';
+import { Services, ServicePage, serviceStages } from './pages/Services';
 import { FiscalClient, FiscalList, FiscalPage } from './pages/Fiscal';
 import { Cash, CashClosingPage } from './pages/Cash';
 import { QuotePage, VehiclePage, WorkshopList } from './pages/Quotes';
@@ -234,26 +234,23 @@ function Route({ path, user, company, navigate, refresh, setCash }: {
   }
   return missing;
 }
+type DashboardLane<T> = { count: number; rows: T[] };
+type DashboardQuote = { id: string; numero: number; clientName: string; placa: string; modelo: string };
+type DashboardBoard = Record<'waiting' | 'working' | 'finished', DashboardLane<Service>> & { quote: DashboardLane<DashboardQuote> };
+
 function Dashboard({ user, company }: { user: SessionUser; company: string }) {
-  const result = useQuery<{ services: Service[]; notes: Fiscal[]; activeServices: number | null }>('dashboard');
+  const result = useQuery<{ notes: Fiscal[]; board: DashboardBoard | null }>('dashboard');
   const viewServices = can(user,'services.read');
   const viewFiscal = can(user,'fiscal.read');
   return <><Heading title="Painel da oficina" subtitle={company}/><div className="stack">
     <div className="actions">
       {can(user,'services.write') && <Add to="/servicos/novo">Novo serviço</Add>}
+      {can(user,'services.write') && <Link className="secondary" to="/orcamentos/novo">Novo orçamento</Link>}
       {can(user,'clients.write') && <Add to="/clientes/novo">Novo cliente</Add>}
       {can(user,'fiscal.write') && <Add to="/fiscal/novo">Anexar nota fiscal</Add>}
     </div>
     <Load {...result} retry={result.reload}>
-      {viewServices && <div className="cards">
-        <div className="panel metric"><span className="muted">Serviços em rascunho</span><strong>{result.data?.activeServices ?? 0}</strong></div>
-      </div>}
-      {viewServices && <section className="panel stack"><div className="toolbar"><h2>Serviços recentes</h2><Link className="secondary" to="/servicos">Ver serviços</Link></div>
-        {!result.data?.services.length ? <Empty>Nenhum atendimento registrado.</Empty> : result.data.services.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.description || 'Serviço #' + row.id}</strong><p>{row.clientName} · {showDate(row.date)} · {row.status}</p></div>
-          <Link className="secondary" to={'/servicos/' + row.id}>Ver serviço</Link>
-        </div>)}
-      </section>}
+      {viewServices && result.data?.board && <WorkshopBoard board={result.data.board}/>}
       {viewFiscal && <section className="panel stack"><div className="toolbar"><h2>Notas recentes</h2><Link className="secondary" to="/fiscal">Ver notas</Link></div>
         {!result.data?.notes.length ? <Empty>Nenhuma nota arquivada.</Empty> : result.data.notes.map(row => <div className="record" key={row.id}>
           <div><strong>{fiscalTitle(row)}</strong><p>{row.clientName} · {showDate(row.date)}</p></div>
@@ -263,4 +260,49 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
       {!viewServices && !viewFiscal && <section className="panel"><Empty>Use o menu para acessar os módulos liberados para sua conta.</Empty></section>}
     </Load>
   </div></>;
+}
+
+const boardColumns = [
+  { stage:'quote', title:'Em orçamento', icon:FileText, empty:'Nenhum orçamento aguardando resposta.' },
+  { stage:'waiting', title:serviceStages.waiting, icon:Clock3, empty:'Nenhum serviço na fila.' },
+  { stage:'working', title:serviceStages.working, icon:Wrench, empty:'Nenhum serviço em manutenção.' },
+  { stage:'finished', title:'Finalizados', icon:CircleCheck, empty:'Nenhum serviço finalizado.' }
+] as const;
+
+function WorkshopBoard({ board }: { board: DashboardBoard }) {
+  return <section className="stack" aria-labelledby="workshop-board-title">
+    <div className="toolbar">
+      <h2 id="workshop-board-title">Etapas da oficina</h2>
+      <div className="actions">
+        <Link className="secondary" to="/orcamentos">Ver orçamentos</Link>
+        <Link className="secondary" to="/servicos">Ver serviços</Link>
+      </div>
+    </div>
+    <div className="stage-board">{boardColumns.map(({ stage, title, icon: Icon, empty }) => {
+      const { count, rows } = board[stage];
+      return <section key={stage} className={'stage-lane stage-' + stage} aria-labelledby={'stage-title-' + stage}>
+        <header className="stage-header">
+          <span className="stage-icon"><Icon size={17} aria-hidden="true"/></span>
+          <h3 id={'stage-title-' + stage}>{title}</h3>
+          <span className="stage-count" aria-label={count + ' registros'}>{count}</span>
+        </header>
+        {rows.length ? <ul className="stage-list">{rows.map(row => 'numero' in row
+          ? <li key={row.id}><StageCard to={'/orcamentos/' + row.id} customer={row.clientName}
+              detail={row.modelo + ' · ' + row.placa} reference={'Orçamento #' + row.numero}/></li>
+          : <li key={row.id}><StageCard to={'/servicos/' + row.id} customer={row.clientName}
+              detail={row.description || 'Serviço sem descrição'}
+              reference={'Serviço #' + row.id + ' · ' + (stage === 'finished' && row.completedAt ? showTime(row.completedAt) : showDate(row.date))}/></li>
+        )}</ul> : <p className="stage-empty">{empty}</p>}
+        {count > rows.length && <p className="stage-more">Exibindo {rows.length} de {count}</p>}
+      </section>;
+    })}</div>
+  </section>;
+}
+
+function StageCard({ to, customer, detail, reference }: { to: string; customer: string; detail: string; reference: string }) {
+  return <Link className="stage-card" to={to}>
+    <span className="stage-reference">{reference}<ArrowUpRight size={15} aria-hidden="true"/></span>
+    <strong>{customer}</strong>
+    <span className="stage-detail">{detail}</span>
+  </Link>;
 }

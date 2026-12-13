@@ -7,6 +7,16 @@ import { currency, documentLabel } from '../lib/format';
 import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, WhatsAppNotice, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
+export const serviceStages = {
+  waiting: 'Aguardando início', working: 'Em manutenção', finished: 'Finalizado', cancelled: 'Cancelado'
+} as const;
+
+function serviceStage(row: Service) {
+  if (row.status === 'cancelado') return serviceStages.cancelled;
+  if (row.status === 'concluído') return serviceStages.finished;
+  return row.started_at ? serviceStages.working : serviceStages.waiting;
+}
+
 export function Services({ user }: { user: SessionUser }) {
   const list = useList();
   const result = useQuery<Page<Service>>('services?' + list.query);
@@ -14,11 +24,11 @@ export function Services({ user }: { user: SessionUser }) {
     {can(user, 'services.write') && <div><Add to="/servicos/novo">Novo serviço</Add></div>}
     <section className="panel stack">
       <SearchBar onSubmit={list.apply} placeholder="Cliente, descrição ou número" dates>
-        <Field label="Estado" name="status" options={['', 'rascunho', 'concluído', 'cancelado'].map(value => option(value, value || 'Todos'))}/>
+        <Field label="Etapa" name="stage" options={[option('','Todas'), ...Object.entries(serviceStages).map(([value,label]) => option(value,label))]}/>
       </SearchBar>
       <Load {...result} retry={result.reload}>
         {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => <div className="record" key={row.id}>
-          <div><strong>#{row.id} · {row.description || 'Sem descrição'}</strong><p>{row.clientName} · {showDate(row.date)} · {row.status} · {currency(row.total)}</p></div>
+          <div><strong>#{row.id} · {row.description || 'Sem descrição'}</strong><p>{row.clientName} · {showDate(row.date)} · {serviceStage(row)} · {currency(row.total)}</p></div>
           <Link className="secondary" to={'/servicos/' + row.id}>Ver serviço</Link>
         </div>)}
         <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
@@ -42,7 +52,7 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
       <Load {...result} retry={result.reload}>
         {printable && row ? <Receipt row={row}/> : <>
           {row && <div className="panel stack">
-            <div className="toolbar"><h2>{row.clientName}</h2><span className="muted">{row.status} · {showDate(row.date)}</span></div>
+            <div className="toolbar"><h2>{row.clientName}</h2><span className="muted">{serviceStage(row)} · {showDate(row.date)}</span></div>
             <p>{row.description || 'Sem descrição'}</p>
             {row.items.length > 0 && <ItemsTable items={row.items}/>}
             <p>Mão de obra {currency(row.labor)} · <strong>Total {currency(row.total)}</strong></p>
@@ -80,7 +90,7 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
     setDirty(false);
     onSaved(saved);
   }, '')}>
-    <h2>{row ? 'Editar rascunho' : 'Dados do atendimento'}</h2>
+    <h2>{row ? 'Editar serviço' : 'Dados do atendimento'}</h2>
     <div className="form-grid">
       <Picker onSelect={markChanged} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>
       <Field label="Data do atendimento" name="date" type="date" required defaultValue={row?.date ?? today()} error={action.error}/>
@@ -98,7 +108,7 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
       <div><button type="button" className="secondary danger" onClick={() => { markChanged(); setItems(values => values.filter(value => value.key !== entry.key)); }}>Remover peça</button></div>
     </div>)}
     <FormStatus action={action}/>
-    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar rascunho'}</button></div>
+    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : row?.started_at ? 'Salvar serviço' : 'Salvar rascunho'}</button></div>
   </form>;
 }
 function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => void; dirty: boolean }) {
@@ -106,16 +116,21 @@ function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => vo
   const [cancel, setCancel] = useState(false);
   return <section className="panel stack">
     <div className="actions">
-      {row.status === 'rascunho' && <button className="primary" disabled={action.pending || dirty || !row.description} onClick={() => void action.run(async () => {
-        await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
-      })}>Concluir serviço</button>}
-      {row.status === 'rascunho' ? <button className="secondary danger" disabled={action.pending} onClick={() => {
+      {row.status === 'rascunho' && <>
+        {!row.started_at && <button className="primary" disabled={action.pending || dirty} onClick={() => void action.run(async () => {
+          await api('services/' + row.id + '/start', 'POST', { version: row.version }); reload();
+        })}>Iniciar manutenção</button>}
+        <button className={row.started_at ? 'primary' : 'secondary'} disabled={action.pending || dirty || !row.description} onClick={() => void action.run(async () => {
+          await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
+        })}>Concluir serviço</button>
+      </>}
+      {row.status === 'rascunho' && !row.started_at ? <button className="secondary danger" disabled={action.pending} onClick={() => {
         if (window.confirm('Descartar este rascunho de serviço?')) void action.run(async () => {
           await api('services/' + row.id + '/cancel', 'POST', { version: row.version, discard: true }); reload();
         });
       }}>Descartar rascunho</button> : <button className="secondary danger" onClick={() => setCancel(value => !value)}>{cancel ? 'Fechar cancelamento' : 'Cancelar serviço'}</button>}
     </div>
-    {dirty && <p className="muted">Salve o rascunho antes de concluir.</p>}
+    {dirty && <p className="muted">Salve as alterações antes de mudar a etapa.</p>}
     {cancel && <form className="stack" onSubmit={event => action.submit(event, async data => {
       await api('services/' + row.id + '/cancel', 'POST', { version: row.version, reason: data.get('reason') }); reload();
     })}><Field name="reason" label="Motivo do cancelamento" required maxLength={600} error={action.error}/>

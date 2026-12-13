@@ -76,6 +76,7 @@ export type WhatsAppStatus = 'pending' | 'sending' | 'accepted' | 'failed' | 'un
 export type Part = { id: number; code: string; name: string; description: string; price: number; cost: number | null; supplierId: number | null; archived: number; version: number };
 export type Item = { partId: number; code: string; name: string; quantity: number; unitPrice: number; subtotal: number };
 export type Service = { id: number; clientId: number; clientName: string; date: string; description: string; status: string; labor: number; total: number; version: number;
+  started_at?: string | null; completedAt?: string | null;
   cancelReason?: string; canceledAt?: string; snapshot?: { company: Company; client: Pick<Person,'name'|'taxId'|'phone'|'address'> }; items: Item[]; whatsappStatus?: WhatsAppStatus | null };
 export type Attachment = { id: number; filename: string; mime: string; size: number; category: string; clientName: string; clientId: number; fiscalId: number | null; serviceId: number | null; createdAt: string; archived: number; version: number };
 export type Fiscal = { id: number; clientId: number; clientName: string; serviceId: number | null; type: string; number: string; series: string; fiscalKey: string | null;

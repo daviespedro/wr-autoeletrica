@@ -132,6 +132,12 @@ export async function options(db, user, query) {
 }
 
 const serviceSelect = `SELECT s.*,c.name AS clientName FROM services s JOIN clients c ON c.id=s.clientId`;
+const stageFilters = {
+  waiting: "s.status='rascunho' AND s.started_at IS NULL",
+  working: "s.status='rascunho' AND s.started_at IS NOT NULL",
+  finished: "s.status='concluído'",
+  cancelled: "s.status='cancelado'"
+};
 export function period(query) {
   const from = query.get('from') ? date(query.get('from'), 'from') : '1900-01-01';
   const to = query.get('to') ? date(query.get('to'), 'to') : '9999-12-31';
@@ -144,12 +150,28 @@ export async function servicesList(db, user, query) {
   const clientId = id(query.get('clientId'), 'clientId');
   const status = query.get('status') || '';
   if (status) pick(status, ['rascunho', 'concluído', 'cancelado'], 'status');
+  const stage = query.get('stage');
+  const stageFilter = stage ? stageFilters[pick(stage, Object.keys(stageFilters), 'stage')] : '1=1';
+  const order = stage === 'finished' ? 's.completedAt DESC,s.id DESC' : 's.date DESC,s.id DESC';
   const { limit, offset } = page(query);
   const rows = (await db.prepare(`${serviceSelect}
-    WHERE s.date BETWEEN ? AND ? AND (? IS NULL OR s.clientId=?) AND (?='' OR s.status=?)
+    WHERE s.date BETWEEN ? AND ? AND (? IS NULL OR s.clientId=?) AND (?='' OR s.status=?) AND (${stageFilter})
     AND (c.name LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\' OR CAST(s.id AS TEXT) LIKE ? ESCAPE '\\')
-    ORDER BY s.date DESC,s.id DESC LIMIT ? OFFSET ?`).all(...period(query), clientId, clientId, status, status, term, term, term, limit + 1, offset));
+    ORDER BY ${order} LIMIT ? OFFSET ?`).all(...period(query), clientId, clientId, status, status, term, term, term, limit + 1, offset));
   return { rows: rows.slice(0, limit), more: rows.length > limit };
+}
+export async function serviceStages(db, user) {
+  allow(user, 'services.read');
+  const counts = await db.prepare(`SELECT
+    count(*) FILTER(WHERE ${stageFilters.waiting}) AS waiting,
+    count(*) FILTER(WHERE ${stageFilters.working}) AS working,
+    count(*) FILTER(WHERE ${stageFilters.finished}) AS finished
+    FROM services s`).get();
+  const groups = await Promise.all(Object.keys(counts).map(async stage => {
+    const { rows } = await servicesList(db, user, new URLSearchParams({ stage, limit:'5' }));
+    return [stage, { count: counts[stage], rows }];
+  }));
+  return Object.fromEntries(groups);
 }
 async function readService(db, target) {
   const row = found((await db.prepare(serviceSelect + ' WHERE s.id=?').get(target)));
@@ -208,7 +230,10 @@ export async function serviceAction(db, user, target, action, body) {
     const row = (await readService(db, target));
     version(row, body.version);
     const time = now();
-    if (action === 'complete') {
+    if (action === 'start') {
+      check(row.status === 'rascunho' && !row.started_at, 'Este serviço já saiu da fila de espera.', undefined, 409);
+      (await db.prepare('UPDATE services SET started_at=?,updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, time, user.id, target));
+    } else if (action === 'complete') {
       check(row.status === 'rascunho', 'Somente rascunhos podem ser concluídos.', undefined, 409);
       check(row.description, 'Salve a descrição antes de concluir o serviço.', 'description');
       const client = (await db.prepare('SELECT name, taxId, phone, address FROM clients WHERE id=?').get(row.clientId));
@@ -218,7 +243,7 @@ export async function serviceAction(db, user, target, action, body) {
       await queueWhatsApp(db, 'service', target);
     } else {
       check(row.status !== 'cancelado', 'Este serviço já foi cancelado.', undefined, 409);
-      const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho', max: 600 });
+      const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho' || Boolean(row.started_at), max: 600 });
       (await db.prepare(`UPDATE services SET status='cancelado',cancelReason=?,canceledAt=?,canceledBy=?,updatedAt=?,version=version+1 WHERE id=?`)
         .run(reason || 'Rascunho descartado', time, user.id, time, target));
     }

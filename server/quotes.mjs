@@ -65,6 +65,14 @@ function permitQuotes(user) {
   allow(user);
   check(has(user,'services.read') || has(user,'fiscal.read'), 'Acesso negado.', undefined, 403);
 }
+export async function pendingQuotes(db, user) {
+  allow(user, 'services.read');
+  const filter = `o.status NOT IN ('cancelado','concluido') AND
+    coalesce(o.resultado, CASE WHEN o.status='aprovado' THEN 'aprovado' ELSE 'pendente' END)='pendente'`;
+  const { count } = await db.prepare('SELECT count(*) AS count FROM orcamentos o WHERE ' + filter).get();
+  const rows = await db.prepare(quoteSelect + ' WHERE ' + filter + ' ORDER BY o.updated_at DESC,o.numero DESC LIMIT 5').all();
+  return { count, rows };
+}
 export async function listQuotes(db, user, query) {
   permitQuotes(user);
   const { limit, offset } = page(query);

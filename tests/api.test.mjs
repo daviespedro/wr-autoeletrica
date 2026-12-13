@@ -136,6 +136,38 @@ test('serviço concluído conserva identidade, preços e referências do comprov
   } finally { app.db.close(); }
 });
 
+test('painel separa orçamentos, fila, manutenção e serviços finalizados', async () => {
+  const app = setup();
+  try {
+    const { manager, fiscal } = await users(app);
+    const { client } = await personas(manager);
+    const vehicle = await ok(manager,'vehicles','POST',{ cliente_id:client.id,placa:'ABC1D23',modelo:'Gol' });
+    const quote = { cliente_id:client.id,veiculo_id:vehicle.id,desconto:0,items:[] };
+    const pending = await ok(manager,'quotes','POST',quote);
+    await ok(manager,'quotes','POST',{...quote,resultado:'negado'});
+    const service = await ok(manager,'services','POST',{clientId:client.id,date:day,description:'Revisar freios',labor:1000,items:[]});
+    const first = (await ok(manager,'dashboard')).board;
+    assert.deepEqual(first.quote.rows.map(row=>row.id),[pending.id]);
+    assert.equal(first.quote.count,1);
+    assert.equal(first.waiting.count,1);
+    assert.equal(first.working.count,0);
+    const started = await ok(manager,'services/'+service.id+'/start','POST',{version:service.version});
+    assert.ok(started.started_at);
+    assert.equal((await manager('services/'+service.id+'/start','POST',{version:service.version})).status,409);
+    assert.equal((await manager('services/'+service.id+'/cancel','POST',{version:started.version,discard:true})).status,422);
+    const current = (await ok(manager,'dashboard')).board;
+    assert.equal(current.waiting.count,0);
+    assert.equal(current.working.rows[0].id,service.id);
+    assert.equal((await ok(manager,'services?stage=working')).rows[0].id,service.id);
+    const finished = await ok(manager,'services/'+service.id+'/complete','POST',{version:started.version});
+    assert.equal(finished.status,'concluído');
+    const last = (await ok(manager,'dashboard')).board;
+    assert.equal(last.working.count,0);
+    assert.equal(last.finished.rows[0].id,service.id);
+    assert.equal((await ok(fiscal,'dashboard')).board,null);
+  } finally { app.db.close(); }
+});
+
 test('reenvio de nota e anexos devolve os registros já salvos', async () => {
   const app = setup();
   try {

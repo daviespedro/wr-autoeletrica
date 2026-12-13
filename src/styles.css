@@ -90,6 +90,26 @@ td a:not(.secondary) { color: #ff9aa7; text-decoration: underline; text-underlin
 .record p { color: #adadb6; font-size: 14px; }
 .record>div { min-width: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 14px; }
+.stage-board { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start; }
+.stage-lane { --stage-color: #e7bb74; display: grid; gap: 11px; min-width: 0; padding: 12px; border: 1px solid #26262b; border-radius: 16px; background: #101012; }
+.stage-waiting { --stage-color: #c9bbf2; }
+.stage-working { --stage-color: #90c9f8; }
+.stage-finished { --stage-color: #8cdbad; }
+.stage-header { display: flex; align-items: center; gap: 8px; min-height: 46px; padding-bottom: 10px; border-bottom: 1px solid #29292f; }
+.stage-header h3 { font: 700 16px/1.2 'Chakra Petch',sans-serif; }
+.stage-icon { display: grid; flex: none; place-items: center; width: 30px; height: 30px; color: var(--stage-color); background: color-mix(in srgb,var(--stage-color) 13%,transparent); border-radius: 9px; }
+.stage-count { margin-left: auto; padding: 2px 8px; border-radius: 999px; color: var(--stage-color); background: #202024; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stage-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.stage-card { display: grid; gap: 5px; padding: 11px; border: 1px solid #2a2a30; border-radius: 11px; background: #17171b; overflow-wrap: anywhere; }
+.stage-card:hover { background: #202024; border-color: color-mix(in srgb,var(--stage-color) 50%,#2a2a30); }
+.stage-card strong { font-size: 16px; line-height: 1.25; }
+.stage-reference { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; color: var(--stage-color); font-size: 12px; font-weight: 600; }
+.stage-reference svg { flex: none; }
+.stage-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: #a9a9b2; font-size: 14px; }
+.stage-empty, .stage-more { color: #a9a9b2; font-size: 14px; }
+.stage-empty { padding: 10px 4px 14px; }
+@media(max-width:1240px) { .stage-board { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media(max-width:570px) { .stage-board { grid-template-columns: 1fr; } }
 .metric strong { font: 700 clamp(24px,3vw,34px) 'Chakra Petch',sans-serif; display: block; margin-top: 6px; overflow-wrap: anywhere; }
 .metric { background: linear-gradient(145deg,#19191d,#101012); }
 h2 { font: 700 21px 'Chakra Petch',sans-serif; }

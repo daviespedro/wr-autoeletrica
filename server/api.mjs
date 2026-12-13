@@ -1,13 +1,13 @@
 import { once } from 'node:events';
 import attachmentRequest from '../shared/attachment-request.json' with { type: 'json' };
-import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, saveQuote, saveVehicle } from './quotes.mjs';
+import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, pendingQuotes, saveQuote, saveVehicle } from './quotes.mjs';
 import { exportBackup, streamBackup } from './backup.mjs';
 import { permissionLabels, allow, has, currentUser, publicUser, login, loginSupabase, logout, unlock, acceptInvite, changePassword, usersList, writeUser, resetUser } from './auth.mjs';
 import { audit, now } from './db.mjs';
 import { withConnection, withTransaction } from './persistence.mjs';
 import { cashList, cashSummary, openCash, saveEntry, reverse, cashClosing, allowBackup } from './cash.mjs';
 import { lists, getFiscal, saveFiscal, saveDocuments, download, fileLimit, getDocument, editDocument, archiveFiscalRecord } from './fiscal.mjs';
-import { company, writeCompany, listCatalog, getCatalog, writeCatalog, archiveCatalog, options, servicesList, getService, saveService, serviceAction } from './workshop.mjs';
+import { company, writeCompany, listCatalog, getCatalog, writeCatalog, archiveCatalog, options, servicesList, serviceStages, getService, saveService, serviceAction } from './workshop.mjs';
 import { receiptsList, getReceipt, saveReceipt, receiptAction } from './receipts.mjs';
 import { HttpError, check, found, id, page, pick } from './validation.mjs';
 import { cronAuthorized, dispatchWhatsApp } from './whatsapp.mjs';
@@ -67,10 +67,13 @@ async function communication(db, user, clientId, body) {
 async function dashboard(db, user) {
   allow(user);
   const latest = new URLSearchParams({ limit: '5' });
+  const servicesAllowed = has(user, 'services.read');
+  const stages = servicesAllowed ? await serviceStages(db, user) : null;
   return {
-    services: has(user, 'services.read') ? (await servicesList(db, user, latest)).rows : [],
+    services: servicesAllowed ? (await servicesList(db, user, latest)).rows : [],
     notes: has(user, 'fiscal.read') ? (await lists(db, user, 'fiscal', latest)).rows : [],
-    activeServices: has(user, 'services.read') ? (await db.prepare("SELECT count(*) AS total FROM services WHERE status='rascunho'").get()).total : null
+    activeServices: stages ? stages.waiting.count + stages.working.count : null,
+    board: stages ? { quote: await pendingQuotes(db, user), ...stages } : null
   };
 }
 const routes = [
@@ -126,7 +129,7 @@ const routes = [
   route('POST', /^services$/, async ({ db, user, body }) => success((await saveService(db, user, body)))),
   route('GET', /^services\/(\d+)$/, async ({ db, user, params }) => success((await getService(db, user, target(params))))),
   route('PUT', /^services\/(\d+)$/, async ({ db, user, params, body }) => success((await saveService(db, user, body, target(params))))),
-  route('POST', /^services\/(\d+)\/(complete|cancel)$/, async ({ db, user, params, body }) => {
+  route('POST', /^services\/(\d+)\/(start|complete|cancel)$/, async ({ db, user, params, body }) => {
     const row = await serviceAction(db, user, target(params), params[2], body);
     return notify(row, 'service', params[2] === 'complete' ? row.id : null);
   }),
