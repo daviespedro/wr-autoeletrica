@@ -175,7 +175,7 @@ function PrintedClosing({ period, report, preview }: { period: Period; report: C
       { label:'Entradas', value:currency(report.credits) },
       { label:'Saídas', value:currency(report.debits) }
     ]}/>
-    <div className="table-scroll"><table>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label="Movimentações do fechamento"><table>
       <thead><tr><th scope="col">Data</th><th scope="col">Lançamento</th><th scope="col">Tipo</th><th scope="col" className="numeric">Valor</th></tr></thead>
       <tbody>{report.rows.length ? report.rows.map(row => <tr key={row.id}>
         <td>{showDate(row.date)}</td>

@@ -119,7 +119,7 @@ function PrintedQuote({ quote, company }: { quote: Quote; company: Pick<Company,
     {quote.descricao_problema && <section className="document-section"><h3>Descrição do problema</h3><p>{quote.descricao_problema}</p></section>}
     <section className="document-section">
       <h3>Peças e serviços</h3>
-      <div className="table-scroll"><table>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Peças e serviços do orçamento"><table>
         <thead><tr><th scope="col">Item</th><th scope="col" className="numeric">Qtd.</th><th scope="col" className="numeric">Unitário</th><th scope="col" className="numeric">Subtotal</th></tr></thead>
         <tbody>{quote.items.length ? quote.items.map((item, index) => <tr key={item.id ?? index}>
           <td>{item.descricao}<small>{item.tipo === 'peca' ? 'Peça' : 'Serviço'}</small></td>

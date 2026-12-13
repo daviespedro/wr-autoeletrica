@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Building2, CircleCheck, Clock3, FileText, Gauge, KeyRound, LogOut, Package, Truck, UsersRound, Wallet, Wrench, ContactRound } from 'lucide-react';
+import { ArrowUpRight, Building2, CircleCheck, Clock3, FileText, Gauge, KeyRound, LogOut, Menu, Package, Truck, UsersRound, Wallet, Wrench, ContactRound, X } from 'lucide-react';
 import { api, can, useQuery } from './lib/api';
 import type { Fiscal, Service, SessionUser } from './lib/api';
 import { Add, Empty, Heading, Link, Load, Notice, showDate, showTime, useAction } from './components/ui';
@@ -44,10 +44,12 @@ function WorkshopApp() {
   const [session, setSession] = useState<Session>();
   const [sessionError, setSessionError] = useState<Error>();
   const [path, setPath] = useState(currentPath);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [flash, setFlash] = useState('');
   const [passwordLink, setPasswordLink] = useState(currentPasswordLink);
   const action = useAction();
   const unsaved = useRef(new Set<symbol>());
+  const menuButton = useRef<HTMLButtonElement>(null);
   const tabs = useRef<BroadcastChannel | null>(null);
   const sessionRevision = useRef(0);
   const historyIndex = useRef<number>(history.state?.wrIndex ?? 0);
@@ -66,6 +68,7 @@ function WorkshopApp() {
   }, []);
   const invalidateSession = useCallback(() => {
     sessionRevision.current++;
+    setMenuOpen(false);
     setSession(previous => previous ? { ...previous, user: null } : previous);
   }, []);
   const navigate = useCallback((to: string, message = '') => {
@@ -73,7 +76,7 @@ function WorkshopApp() {
       if (!confirmLeave()) return;
       history.pushState({ wrIndex: ++historyIndex.current }, '', to);
     }
-    setPath(to); setFlash(message); window.scrollTo(0,0);
+    setMenuOpen(false); setPath(to); setFlash(message); window.scrollTo(0,0);
     requestAnimationFrame(() => document.getElementById('main')?.focus({ preventScroll: true }));
   }, [confirmLeave]);
   const setCash = useCallback((value: number, syncTabs = false) => {
@@ -102,7 +105,7 @@ function WorkshopApp() {
         return;
       }
       historyIndex.current = next ?? 0;
-      setPath(currentPath()); setFlash('');
+      setMenuOpen(false); setPath(currentPath()); setFlash('');
     };
     const unload = (event: BeforeUnloadEvent) => {
       if (!unsaved.current.size) return;
@@ -149,10 +152,22 @@ function WorkshopApp() {
     onDone={() => { setPasswordLink(undefined); setPath(currentPath()); tabs.current?.postMessage('session-changed'); void refresh(); }}/>;
   const user = session.user;
   const selected = path === '/' ? '/' : '/' + path.split('/')[1];
-  return <div className="app-shell">
+  return <div className="app-shell" onKeyDown={event => {
+    if (event.key === 'Escape' && menuOpen && menuButton.current?.getClientRects().length) {
+      setMenuOpen(false);
+      menuButton.current.focus();
+    }
+  }}>
     <a className="skip-link" href="#main">Pular para o conteúdo</a>
-    <aside className="sidebar">
+    <header className="mobile-header no-print">
       <Link to="/"><Brand name={session.company.name}/></Link>
+      <button ref={menuButton} type="button" className="secondary" aria-controls="sidebar" aria-expanded={menuOpen}
+        onClick={() => setMenuOpen(open => !open)}>
+        {menuOpen ? <X size={18} aria-hidden="true"/> : <Menu size={18} aria-hidden="true"/>} Menu
+      </button>
+    </header>
+    <aside id="sidebar" className="sidebar" data-open={menuOpen}>
+      <Link className="sidebar-brand" to="/"><Brand name={session.company.name}/></Link>
       <nav className="nav" aria-label="Navegação principal">{menu.filter(item => !item.permission || can(user,item.permission) || (item.path === '/orcamentos' && can(user,'fiscal.read'))).map(item => {
         const active = selected === item.path || (selected === '/documentos' && item.path === '/fiscal');
         const Icon = item.icon;
@@ -243,9 +258,9 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
   const viewServices = can(user,'services.read');
   const viewFiscal = can(user,'fiscal.read');
   return <><Heading title="Painel da oficina" subtitle={company}/><div className="stack">
-    <div className="actions">
+    <div className="actions dashboard-actions">
       {can(user,'services.write') && <Add to="/servicos/novo">Novo serviço</Add>}
-      {can(user,'services.write') && <Link className="secondary" to="/orcamentos/novo">Novo orçamento</Link>}
+      {can(user,'services.write') && <Add to="/orcamentos/novo">Novo orçamento</Add>}
       {can(user,'clients.write') && <Add to="/clientes/novo">Novo cliente</Add>}
       {can(user,'fiscal.write') && <Add to="/fiscal/novo">Anexar nota fiscal</Add>}
     </div>

@@ -24,6 +24,7 @@
   h1, h2, h3, p { margin: 0; }
 }
 .app-shell { min-height: 100dvh; }
+.mobile-header { display: none; }
 .connection-bar { position: sticky; top: 0; z-index: 25; }
 .connection-bar p { padding: 8px 16px; text-align: center; font-size: 14px; color: #ffdfa5; background: #2d230f; border-bottom: 1px solid #694c22; }
 .sidebar { position: fixed; z-index: 20; inset: 0 auto 0 0; width: 272px; border-right: 1px solid #1b1b1d; background: #0e0e10; padding: 26px 22px 24px; }
@@ -54,15 +55,17 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .subhead, .muted { color: #a9a9b2; }
 .subhead { margin: 6px 0 0; font-size: 16px; }
 .panel { padding: 20px; }
-.stack { display: grid; gap: 18px; align-content: start; }
+.stack { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; align-content: start; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .primary, .secondary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; max-width: 100%; height: auto; padding: 9px 15px; border-radius: 12px; font-weight: 700; font-size: 15px; cursor: pointer; white-space: normal; }
+.primary svg, .secondary svg { flex: none; }
 .primary:hover { background: #ee2440; }
 .secondary { border: 1px solid #323238; color: #efeff1; background: #19191d; }
 .secondary:hover { background: #242429; border-color: #51515a; }
 .danger { color: #ffa1ac; }
 .field { display: grid; min-width: 0; gap: 6px; align-content: start; }
+fieldset { min-inline-size: 0; }
 .field label { color: #b5b5be; font-size: 14px; font-weight: 600; }
 .field input, .field select { height: 43px; }
 .field input[type="file"] { padding: 8px; height: auto; }
@@ -116,9 +119,10 @@ h2 { font: 700 21px 'Chakra Petch',sans-serif; }
 h3 { font-size: 17px; font-weight: 700; }
 .caption { font-size: 14px; color: #a9a9b2; }
 .item { padding: 13px; border: 1px solid #29292f; border-radius: 12px; }
-.checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 8px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 8px; }
 .checks label { display: flex; align-items: center; gap: 8px; }
-.checks input { width: 17px; height: 17px; accent-color: #ef2743; }
+.checks input, .check input { flex: none; width: 17px; height: 17px; accent-color: #ef2743; }
+.check { display: flex; align-items: center; gap: 8px; }
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 18px; background: radial-gradient(ellipse at 50% 7%,#2c1119,transparent 55%); }
 .login .panel { width: min(100%,430px); padding: clamp(20px,5vw,32px); }
 .login h1 { font-size: 30px; }
@@ -236,22 +240,35 @@ h3 { font-size: 17px; font-weight: 700; }
   .sidebar { width: 220px; padding-inline: 17px; }
   .main { margin-left: 220px; padding: 32px 25px; }
 }
-@media(max-width:740px) {
-  .sidebar { position: relative; width: 100%; gap: 13px; padding: 14px; border-bottom: 1px solid #29292f; }
-  .sidebar .brand { display: flex; align-items: center; }
-  .sidebar .brand-logo { width: min(45vw, 154px); }
-  .nav { display: flex; overflow-x: auto; padding: 3px 4px 8px; gap: 4px; }
-  .nav-link { min-height: 39px; padding: 0 10px; white-space: nowrap; }
-  .account { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px; padding-top: 8px; margin-top: 0; }
-  .account button { min-height: 36px; padding-block: 5px; }
-  .main { margin: 0; padding: 24px 14px; min-height: auto; }
+@media screen and (max-width:860px) {
+  .mobile-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: #0e0e10; border-bottom: 1px solid #29292f; }
+  .mobile-header > a { min-width: 0; }
+  .mobile-header .brand { display: flex; align-items: center; gap: 9px; font-size: 14px; line-height: 1.2; }
+  .mobile-header .brand-logo { width: clamp(66px, 20vw, 92px); }
+  .mobile-header > button { flex: none; }
+  .sidebar { position: static; width: 100%; gap: 12px; padding: 10px 16px 16px; border: 0; border-bottom: 1px solid #29292f; }
+  .sidebar[data-open="false"], .sidebar-brand { display: none; }
+  .nav { grid-template-columns: repeat(auto-fit,minmax(135px,1fr)); gap: 6px; }
+  .nav-link { padding-inline: 10px; overflow-wrap: anywhere; }
+  .account { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 8px; margin-top: 0; }
+  .account-name { flex-basis: 100%; overflow-wrap: anywhere; }
+  .main { margin: 0; padding: 24px clamp(14px, 4vw, 28px); min-height: auto; }
   .page-heading { margin-bottom: 18px; }
   .panel { padding: 15px; }
+  .primary, .secondary, .invoice-file-remove { min-height: 44px; }
+  .field input, .field select, .field textarea { width: 100%; max-width: 100%; min-height: 44px; font-size: 16px; }
+  .checks label, .check { min-height: 44px; }
 }
-@media(max-width:490px) {
+@media screen and (max-width:570px) {
   .form-grid { grid-template-columns: minmax(0,1fr); }
-  .record { flex-wrap: wrap; }
-  .fields-inline .field { flex-basis: 100px; }
+  .dashboard-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dashboard-actions .primary { height: 100%; padding-inline: 8px; text-align: center; }
+  .record { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .fields-inline .field { flex-basis: 130px; }
+  .invoice-upload-actions .primary { width: 100%; }
+  .document { padding: 14px; }
+  .document .table-scroll { margin-inline: -4px; }
+  th, td { padding-inline: 8px; }
 }
 .cash-period { align-items: end; }
 
