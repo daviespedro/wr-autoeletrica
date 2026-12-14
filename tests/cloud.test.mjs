@@ -49,6 +49,7 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
   const objects = new Map();
   const onlineAccounts = new Map();
   const password = randomUUID();
+  const cashPass = randomUUID();
   const cloud = {
     authClient: () => ({ auth: {
       getUser: async token => ({ data: { user: authIds[token] ? {id:authIds[token]} : null } }),
@@ -128,7 +129,9 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     const fiscal = as(mavi.cookie);
     assert.equal((await call('cash','GET',null,mavi.cookie)).status,403);
     assert.equal((await call('cash','GET',null,manager.cookie)).body.field,'reauth');
-    await staff('cash/unlock','POST',{password});
+    await staff('cash/password','PUT',{current:password,password:cashPass});
+    assert.equal((await call('cash/unlock','POST',{password},manager.cookie)).status,403);
+    await staff('cash/unlock','POST',{password:cashPass});
     await staff('cash/opening','POST',{amount:10000,date:'2026-11-30'});
     for (const [date, kind, amount] of [
       ['2026-11-30','entrada',25000], ['2026-12-01','entrada',30000], ['2026-12-01','saída',5000]
@@ -289,7 +292,7 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.equal(devUser.owner,false);
     assert.deepEqual(devUser.permissions,Object.keys(permissionLabels));
     assert.equal((await call('cash/opening','POST',{ amount:10000,date:'2026-11-30' },devSession.cookie)).body.field,'reauth');
-    await dev('cash/unlock','POST',{password});
+    await dev('cash/unlock','POST',{password:cashPass});
     await dev('cash/opening','POST',{amount:10000,date:'2026-11-30'});
     const users = (await dev('users')).rows;
     assert.equal(users.find(row=>row.id === devProfile.lastInsertRowid).developer,true);

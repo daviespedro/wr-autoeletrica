@@ -7,7 +7,7 @@ export function cashAccess(user, permission) {
   allow(user, 'cash.read');
   allow(user, permission);
   if (permission === 'cash.write') check(canManageOffice(user), 'Sua conta não tem permissão para gerenciar o caixa.', undefined, 403);
-  check(user.cashUntil > Date.now(), 'Revalide sua senha para acessar o caixa.', 'reauth', 403);
+  check(user.cashUntil > Date.now(), 'Informe a senha do caixa para liberar o acesso.', 'reauth', 403);
 }
 const serviceCreditPrefix = 'service-credit-';
 const opening = async db => (await db.prepare('SELECT o.*,u.name AS author FROM cash_opening o JOIN users u ON u.id=o.actor WHERE o.id=1').get()) ?? null;

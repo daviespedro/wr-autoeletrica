@@ -65,7 +65,8 @@ const clearLimit = async (db, scope) => (await db.prepare('DELETE FROM attempts 
 export async function currentUser(db, cookie) {
   const raw = cookie?.match(/(?:^|;\s*)wr_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (!raw) return null;
-  const value = (await db.prepare(`SELECT u.id, u.username, u.name, u.permissions, u.owner, s.token, s.cashUntil${db.cloud ? ',u.authId' : ''}
+  const value = (await db.prepare(`SELECT u.id, u.username, u.name, u.permissions, u.owner, s.token,
+    CASE WHEN s.cashUntil>0 AND EXISTS (SELECT 1 FROM cash_password WHERE id=1) THEN s.cashUntil ELSE 0 END AS cashUntil${db.cloud ? ',u.authId' : ''}
     FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>? AND u.active=1`).get(digest(raw), Date.now()));
   if (!value) return null;
   const { authId, permissions, ...profile } = value;
@@ -124,17 +125,45 @@ export async function unlock(db, user, body, duration) {
   allow(user, 'cash.read');
   const scope = 'cash:' + user.id;
   (await limit(db, scope));
-  const row = await db.prepare(db.cloud ? 'SELECT email,authId FROM users WHERE id=?' : 'SELECT password FROM users WHERE id=?').get(user.id);
   const password = passwordInput(body.password);
-  if (db.cloud) await verifyCloudPassword(db.cloud, row, password, 'password');
-  else check(verifyPassword(password, row.password), 'Senha incorreta.', 'password', 403);
-  (await clearLimit(db, scope));
-  const cashUntil = Date.now() + duration;
-  (await withTransaction(db, async () => {
-    (await db.prepare('UPDATE sessions SET cashUntil=? WHERE token=?').run(cashUntil, user.token));
-    (await audit(db, user.id, 'cash.unlock', user.id));
-  }));
-  return { cashUntil };
+  return withTransaction(db, async () => {
+    const stored = await db.prepare('SELECT hash FROM cash_password WHERE id=1').get();
+    check(stored, 'A senha do caixa ainda precisa ser cadastrada.', undefined, 409);
+    check(verifyPassword(password, stored.hash), 'Senha do caixa incorreta.', 'password', 403);
+    const cashUntil = Date.now() + duration;
+    await db.prepare('UPDATE sessions SET cashUntil=? WHERE token=?').run(cashUntil, user.token);
+    await audit(db, user.id, 'cash.unlock', user.id);
+    await clearLimit(db, scope);
+    return { cashUntil };
+  });
+}
+export async function cashPasswordStatus(db, user) {
+  allow(user, 'cash.read');
+  return { configured: Boolean(await db.prepare('SELECT 1 FROM cash_password WHERE id=1').get()) };
+}
+export async function setCashPassword(db, user, body) {
+  allow(user, 'cash.read');
+  allow(user, 'cash.write');
+  check(canManageOffice(user), 'Sua conta não tem permissão para alterar a senha do caixa.', undefined, 403);
+  const scope = 'cash-password:' + user.id;
+  await limit(db, scope);
+  const current = passwordInput(body.current);
+  check(body.password !== current, 'Escolha uma senha do caixa diferente da senha de acesso.', 'password');
+  const hash = passwordHash(body.password);
+  const row = await db.prepare(db.cloud ? 'SELECT email,authId FROM users WHERE id=?' : 'SELECT password FROM users WHERE id=?').get(user.id);
+  if (db.cloud) {
+    const client = await verifyCloudPassword(db.cloud, row, current, 'current');
+    await client.auth.signOut({ scope: 'local' });
+  } else check(verifyPassword(current, row.password), 'Senha de acesso incorreta.', 'current', 403);
+  return withTransaction(db, async () => {
+    const stored = await db.prepare('SELECT hash FROM cash_password WHERE id=1').get();
+    check(!stored || !verifyPassword(body.password, stored.hash), 'Escolha uma senha diferente da senha atual do caixa.', 'password');
+    await db.prepare('INSERT INTO cash_password (id,hash) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash').run(hash);
+    await db.prepare('UPDATE sessions SET cashUntil=0 WHERE cashUntil<>0').run();
+    await audit(db, user.id, 'cash.password', 1);
+    await clearLimit(db, scope);
+    return { configured:true };
+  });
 }
 export async function changePassword(db, user, body, secure) {
   allow(user);

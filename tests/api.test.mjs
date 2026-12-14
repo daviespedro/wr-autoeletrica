@@ -15,6 +15,7 @@ import { now, openDatabase } from '../server/db.mjs';
 const origin = 'https://oficina.test';
 const day = '2026-12-09';
 const pass = randomUUID();
+const cashPass = randomUUID();
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
 const xml = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><nota><numero>1</numero></nota>');
 const file = (name, contents, category = 'Nota fiscal') => ({ name, data: contents.toString('base64'), category });
@@ -53,9 +54,10 @@ function setup(path = ':memory:') {
   const as = cookie => (url, method, body) => call(url, method, body, cookie);
   return { db, call, provision, accept, as };
 }
-async function users(app) {
+async function users(app, configureCash = true) {
   const manager = await app.accept((await app.provision('gestor', ownerPermissions, 1)).token);
   const fiscal = await app.accept((await app.provision('fiscal', fiscalPermissions)).token);
+  if (configureCash) await ok(app.as(manager), 'cash/password', 'PUT', { current:pass, password:cashPass });
   return { manager: app.as(manager), fiscal: app.as(fiscal), managerCookie: manager, fiscalCookie: fiscal };
 }
 async function ok(actor, path, method = 'GET', body) {
@@ -206,7 +208,7 @@ test('conclusão retira o serviço do painel e registra no caixa uma única vez'
     assert.equal((await ok(staff,'dashboard')).board.finished.count,1);
     assert.equal((await staff(path + '/close','POST',{ version:finalized.version })).status,422);
     assert.equal((await fiscal(path + '/close','POST',{ version:finalized.version,confirmed:true })).status,403);
-    await ok(manager,'cash/unlock','POST',{ password:pass });
+    await ok(manager,'cash/unlock','POST',{ password:cashPass });
     assert.equal((await ok(manager,'cash')).balance,0);
     await ok(manager,'cash/opening','POST',{ date:day,amount:0 });
     await ok(manager,'cash/entries','POST',{ date:day,kind:'entrada',amount:20000,description:'Sinal',serviceId:service.id,requestKey:randomUUID() });
@@ -222,7 +224,7 @@ test('conclusão retira o serviço do painel e registra no caixa uma única vez'
     assert.equal(automatic[0].serviceId,service.id);
     assert.equal((await ok(manager,'cash')).balance,62000);
     assert.equal((await ok(manager,'cash/closing?mode=day&date=' + automatic[0].date)).rows.some(row => row.id === automatic[0].id),true);
-    await ok(staff,'cash/unlock','POST',{ password:pass });
+    await ok(staff,'cash/unlock','POST',{ password:cashPass });
     assert.equal((await staff('cash/entries/' + automatic[0].id + '/reverse','POST',{ reason:'Teste',requestKey:randomUUID() })).status,403);
     assert.equal((await staff('cash/opening','POST',{ date:day,amount:0 })).status,403);
     assert.equal((await staff('cash/entries','POST',{ date:day,kind:'saída',amount:1,description:'Teste',requestKey:randomUUID() })).status,403);
@@ -255,7 +257,7 @@ test('conclusão pelo formulário salva os campos e evita pagamentos duplicados'
     assert.equal((await manager(path, 'PUT', update)).status, 422);
     assert.deepEqual(await ok(manager, path), saved);
 
-    await ok(manager, 'cash/unlock', 'POST', { password:pass });
+    await ok(manager, 'cash/unlock', 'POST', { password:cashPass });
     await ok(manager, 'cash/opening', 'POST', { date:day, amount:0 });
     const deposit = { date:day, kind:'entrada', amount:5000, description:'Sinal', serviceId:saved.id, requestKey:randomUUID() };
     await ok(manager, 'cash/entries', 'POST', deposit);
@@ -379,6 +381,30 @@ test('nota externa e arquivos são atômicos e acessíveis com permissão fiscal
   } finally { app.db.close(); }
 });
 
+test('senha do caixa é separada da senha de acesso e sua troca bloqueia todas as sessões do caixa', async () => {
+  const app = setup();
+  try {
+    const { manager } = await users(app, false);
+    const assistant = app.as(await app.accept((await app.provision('auxiliar', ['cash.read','cash.write'])).token));
+    assert.deepEqual(await ok(manager, 'cash/password'), { configured:false });
+    assert.equal((await manager('cash/unlock', 'POST', { password:pass })).status, 409);
+    const settings = { current:pass, password:cashPass };
+    assert.equal((await assistant('cash/password', 'PUT', settings)).status, 403);
+    assert.equal((await manager('cash/password', 'PUT', { ...settings, current:randomUUID() })).status, 403);
+    assert.equal((await manager('cash/password', 'PUT', { ...settings, password:pass })).status, 422);
+    assert.deepEqual(await ok(manager, 'cash/password', 'PUT', settings), { configured:true });
+    assert.equal((await manager('cash/unlock', 'POST', { password:pass })).status, 403);
+    await ok(manager, 'cash/unlock', 'POST', { password:cashPass });
+    await ok(assistant, 'cash/unlock', 'POST', { password:cashPass });
+    const replacement = randomUUID();
+    await ok(manager, 'cash/password', 'PUT', { current:pass, password:replacement });
+    assert.equal((await ok(manager, 'session')).user.cashUntil, 0);
+    assert.equal((await ok(assistant, 'session')).user.cashUntil, 0);
+    assert.equal((await assistant('cash/unlock', 'POST', { password:cashPass })).status, 403);
+    assert.ok((await ok(assistant, 'cash/unlock', 'POST', { password:replacement })).cashUntil > Date.now());
+  } finally { app.db.close(); }
+});
+
 test('caixa protegido, abertura única e estorno idempotente', async () => {
   const app = setup();
   try {
@@ -388,7 +414,7 @@ test('caixa protegido, abertura única e estorno idempotente', async () => {
     assert.equal((await manager('cash')).status,403);
     assert.equal(Object.hasOwn(await ok(manager,'dashboard'),'cash'),false);
     const startedAt = Date.now();
-    const { cashUntil } = await ok(manager,'cash/unlock','POST',{ password:pass });
+    const { cashUntil } = await ok(manager,'cash/unlock','POST',{ password:cashPass });
     assert.ok(cashUntil >= startedAt + 3_600_000 && cashUntil <= Date.now() + 3_600_000);
     assert.equal(Object.hasOwn(await ok(manager,'dashboard?cash=1'),'cash'),false);
     const opening = { amount:20000, date:day };
@@ -515,7 +541,7 @@ test('ensaio do JSON legado preserva vínculos entre clientes, atendimentos e pa
       const completed = await ok(manager,'services/' + saved.id + '/complete','POST',{ version:saved.version });
       services.set(row.id,completed.id);
     }
-    await ok(manager,'cash/unlock','POST',{ password:pass });
+    await ok(manager,'cash/unlock','POST',{ password:cashPass });
     await ok(manager,'cash/opening','POST',{ amount:0, date:day });
     for (const row of source.transactions) {
       assert.ok(services.has(row.vehicleId));
@@ -537,7 +563,7 @@ test('fechamentos diário e mensal respeitam o intervalo e preservam o saldo ant
     const dayPath = 'cash/closing?mode=day&date=2026-12-02&details=1';
     assert.equal((await manager(dayPath)).status, 403);
     assert.equal((await fiscal(dayPath)).status, 403);
-    await ok(manager, 'cash/unlock', 'POST', { password: pass });
+    await ok(manager, 'cash/unlock', 'POST', { password: cashPass });
     await ok(manager, 'cash/opening', 'POST', { amount: 20000, date: '2026-11-30' });
     for (const [date, kind, amount] of [
       ['2026-11-30','entrada',2000], ['2026-12-01','entrada',15000],
@@ -572,9 +598,9 @@ test('backup JSON é reservado à conta gestora e restaura dados, itens e anexos
     const { manager, fiscal } = await users(app);
     assert.equal((await manager('cash/backup', 'POST')).status, 403);
     assert.equal((await fiscal('cash/backup', 'POST')).status, 403);
-    await ok(manager, 'cash/unlock', 'POST', { password: pass });
+    await ok(manager, 'cash/unlock', 'POST', { password: cashPass });
     const onlyCash = await app.accept((await app.provision('caixista', ['cash.read'])).token);
-    await ok(app.as(onlyCash), 'cash/unlock', 'POST', { password: pass });
+    await ok(app.as(onlyCash), 'cash/unlock', 'POST', { password: cashPass });
     assert.equal((await app.as(onlyCash)('cash/backup', 'POST')).status, 403);
     const { client } = await personas(manager);
     const part = await ok(manager, 'parts', 'POST', { code: 'T1', name: 'Peça de teste', price: 100 });
@@ -591,6 +617,7 @@ test('backup JSON é reservado à conta gestora e restaura dados, itens e anexos
     assert.equal(backup.records.documents[0].contents, pdf.toString('base64'));
     assert.equal(Object.hasOwn(backup.records, 'sessions'), false);
     assert.equal(Object.hasOwn(backup.records, 'invitations'), false);
+    assert.equal(Object.hasOwn(backup.records, 'cash_password'), false);
     const fs = await import('node:fs');
     const source = join(dir, 'dados.json');
     fs.writeFileSync(source, JSON.stringify(backup));
@@ -669,7 +696,7 @@ test('recibo exige confirmação, mantém segunda via e registra cancelamento se
     assert.equal(completed.method, payment.method);
     assert.equal(completed.snapshot.service, 'Revisão');
     assert.deepEqual(await ok(manager, issue, 'POST', request), completed);
-    await ok(manager, 'cash/unlock', 'POST', { password: pass });
+    await ok(manager, 'cash/unlock', 'POST', { password: cashPass });
     assert.equal((await ok(manager, 'cash/entries')).rows.length, 0);
   } finally { app.db.close(); }
 });

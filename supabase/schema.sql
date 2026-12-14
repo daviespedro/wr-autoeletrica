@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_client ON documents(clientId, createdAt DESC);
 CREATE INDEX IF NOT EXISTS documents_fiscal ON documents(fiscalId);
+CREATE TABLE IF NOT EXISTS cash_password (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  hash TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cash_opening (
   id INTEGER PRIMARY KEY CHECK(id=1), amount BIGINT NOT NULL CHECK(amount >= 0),
   date TEXT NOT NULL, actor INTEGER NOT NULL REFERENCES users(id), createdAt TEXT NOT NULL

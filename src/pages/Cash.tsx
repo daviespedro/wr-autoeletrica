@@ -10,24 +10,64 @@ import { Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, Se
 
 export function Cash({ user, setCash }: { user: SessionUser; setCash: (value: number, syncTabs?: boolean) => void }) {
   const action = useAction();
+  const configuration = useQuery<{ configured: boolean }>('cash/password');
+  const [changing, setChanging] = useState(false);
+  const [updated, setUpdated] = useState(false);
+  const [configuredHere, setConfiguredHere] = useState(false);
+  const canChange = canManageOffice(user) && can(user, 'cash.write');
+  const configured = configuration.data?.configured || configuredHere;
   const unlocked = user.cashUntil > Date.now();
-  return <><Heading title="Caixa"/>{unlocked ?
+  return <><Heading title="Caixa"/><Load {...configuration} retry={configuration.reload}>
+    {canChange && (changing || !configured) ? <CashPasswordForm configured={configured} onCancel={() => setChanging(false)}
+      onSaved={() => { setConfiguredHere(true); setUpdated(true); setChanging(false); setCash(0, true); }}/> :
+    !configured ? <section className="panel"><Empty>O gestor precisa cadastrar a senha do caixa.</Empty></section> :
+    unlocked ?
     <div className="stack"><div className="toolbar no-print">
       <p className="muted">Sessão de caixa até {new Intl.DateTimeFormat('pt-BR',{ timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(user.cashUntil))}</p>
-      <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => { await api('cash/lock', 'POST'); setCash(0, true); }, '')}><LockKeyhole size={16}/>Bloquear caixa</button>
+      <div className="actions">
+        {canChange && <button className="secondary" type="button" onClick={() => setChanging(true)}>Alterar senha do caixa</button>}
+        <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => { await api('cash/lock', 'POST'); setCash(0, true); }, '')}><LockKeyhole size={16}/>Bloquear caixa</button>
+      </div>
     </div><FormStatus action={action}/>
     <Ledger user={user} relock={() => setCash(0)}/></div> :
     <form className="panel stack" onSubmit={event => action.submit(event, async data => {
       const result = await api<{ cashUntil: number }>('cash/unlock', 'POST', { password: data.get('password') });
+      setUpdated(false);
       setCash(result.cashUntil, true);
     }, '')}>
-      <h2>Revalide sua senha</h2>
+      <h2>Desbloquear caixa</h2>
+      {updated && <p role="status">Senha do caixa salva.</p>}
       <p className="muted">O caixa fica disponível por uma hora após a confirmação.</p>
-      <Field label="Sua senha" name="password" type="password" autoComplete="current-password" required error={action.error}/>
+      <Field label="Senha do caixa" name="password" type="password" autoComplete="off" required error={action.error}/>
       <FormStatus action={action}/>
-      <div><button className="primary" disabled={action.pending}><UnlockKeyhole size={16}/>{action.pending ? 'Verificando…' : 'Liberar caixa'}</button></div>
+      <div className="actions">
+        <button className="primary" disabled={action.pending}><UnlockKeyhole size={16}/>{action.pending ? 'Verificando…' : 'Liberar caixa'}</button>
+        {canChange && <button className="secondary" type="button" onClick={() => setChanging(true)}>Alterar senha do caixa</button>}
+      </div>
     </form>}
-  </>;
+  </Load></>;
+}
+
+function CashPasswordForm({ configured, onCancel, onSaved }: { configured?: boolean; onCancel: () => void; onSaved: () => void }) {
+  const action = useAction();
+  return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
+    const password = data.get('password');
+    if (password !== data.get('confirm')) throw new ApiError('As senhas do caixa precisam ser iguais.', 422, 'confirm');
+    await api('cash/password', 'PUT', { current: data.get('current'), password });
+    onSaved();
+  }, '')}>
+    <h2>{configured ? 'Alterar senha do caixa' : 'Cadastrar senha do caixa'}</h2>
+    <Field label="Sua senha de acesso" name="current" type="password" autoComplete="current-password" required error={action.error}/>
+    <Field label="Nova senha do caixa" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required error={action.error}/>
+    <Field label="Confirme a nova senha do caixa" name="confirm" type="password" autoComplete="new-password" minLength={12} maxLength={128} required error={action.error}/>
+    <p className="muted">Use pelo menos 12 caracteres e uma senha diferente da sua senha de acesso.</p>
+    {configured && <p className="muted">Ao salvar, todos precisarão desbloquear o caixa novamente.</p>}
+    <FormStatus action={action}/>
+    <div className="actions">
+      <button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : 'Salvar senha do caixa'}</button>
+      {configured && <button className="secondary" type="button" disabled={action.pending} onClick={onCancel}>Cancelar</button>}
+    </div>
+  </form>;
 }
 
 type Period = 'day' | 'month';
@@ -177,7 +217,7 @@ export function CashClosingPage({ user, mode }: { user: SessionUser; mode: Perio
       </div>
       {unlocked ? <Load {...closing} retry={closing.reload}>
         {closing.data && <PrintedClosing period={mode} report={closing.data} preview/>}
-      </Load> : <Empty>Volte ao caixa para revalidar sua senha.</Empty>}
+      </Load> : <Empty>Volte ao caixa para informar a senha do caixa.</Empty>}
     </div>
   </>;
 }

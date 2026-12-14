@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import attachmentRequest from '../shared/attachment-request.json' with { type: 'json' };
 import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, pendingQuotes, queueQuote, saveQuote, saveVehicle } from './quotes.mjs';
 import { exportBackup, streamBackup } from './backup.mjs';
-import { permissionLabels, allow, has, currentUser, publicUser, login, loginSupabase, logout, unlock, acceptInvite, changePassword, usersList, writeUser, resetUser } from './auth.mjs';
+import { permissionLabels, allow, has, currentUser, publicUser, login, loginSupabase, logout, unlock, cashPasswordStatus, setCashPassword, acceptInvite, changePassword, usersList, writeUser, resetUser } from './auth.mjs';
 import { audit, now } from './db.mjs';
 import { withConnection, withTransaction } from './persistence.mjs';
 import { cashList, cashSummary, openCash, saveEntry, reverse, cashClosing, allowBackup } from './cash.mjs';
@@ -94,6 +94,8 @@ const routes = [
   route('POST', /^invite$/, async ({ db, body, ip, secure }) => withCookie((await acceptInvite(db, body, ip, secure)))),
   route('POST', /^password$/, async ({ db, user, body, secure }) => withCookie((await changePassword(db, user, body, secure)))),
   route('POST', /^cash\/unlock$/, async ({ db, user, body, cashDuration }) => success((await unlock(db, user, body, cashDuration)))),
+  route('GET', /^cash\/password$/, async ({ db, user }) => success(await cashPasswordStatus(db, user))),
+  route('PUT', /^cash\/password$/, async ({ db, user, body }) => success(await setCashPassword(db, user, body))),
   route('POST', /^cash\/lock$/, async ({ db, user }) => {
     allow(user, 'cash.read');
     (await db.prepare('UPDATE sessions SET cashUntil=0 WHERE token=?').run(user.token));
