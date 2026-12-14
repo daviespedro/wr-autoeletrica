@@ -68,6 +68,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 fieldset { min-inline-size: 0; }
 .field label { color: #b5b5be; font-size: 14px; font-weight: 600; }
 .field input, .field select { height: 43px; }
+.password-field { position: relative; min-width: 0; }
+.password-field input { width: 100%; padding-inline-end: 50px; }
+.password-toggle { position: absolute; inset-block: 0; inset-inline-end: 0; display: grid; place-items: center; width: 44px; padding: 0; border-radius: 12px; background: transparent; color: #adadb6; }
+.password-toggle:hover { color: #fff; }
+.password-toggle:focus-visible { outline-offset: -4px; }
 .field input[type="file"] { padding: 8px; height: auto; }
 .field textarea { min-height: 90px; resize: vertical; background: #0b0b0c; border: 1px solid #33333a; border-radius: 12px; padding: 10px 14px; color: inherit; }
 .field [aria-invalid="true"] { border-color: #fd6a7a; }

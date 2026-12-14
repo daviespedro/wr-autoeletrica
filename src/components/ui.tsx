@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, MessageCircle, Plus, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, MessageCircle, Plus, Search } from 'lucide-react';
 import { ApiError, api, useQuery } from '../lib/api';
 import { parseMoney, numberLabel } from '../lib/format';
 
@@ -33,6 +33,7 @@ export function Field({ label, error, field, options, multiline, ...props }: {
   label: string; error?: Error; field?: string; options?: { value: string; label: string }[]; multiline?: boolean;
 } & InputHTMLAttributes<HTMLInputElement>) {
   const control = useId();
+  const [showPassword, setShowPassword] = useState(false);
   const invalid = error instanceof ApiError && error.field === (field ?? props.name);
   const aria = { id: control, 'aria-invalid': invalid || undefined, 'aria-describedby': invalid ? control + '-error' : undefined };
   return <div className="field">
@@ -40,7 +41,15 @@ export function Field({ label, error, field, options, multiline, ...props }: {
     {options ? <select {...aria} name={props.name} defaultValue={props.defaultValue as string | number | undefined} required={props.required}
       onChange={props.onChange as unknown as React.ChangeEventHandler<HTMLSelectElement>}>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> :
       multiline ? <textarea {...aria} name={props.name} defaultValue={props.defaultValue as string | undefined} maxLength={props.maxLength} required={props.required}/> :
-        <input {...props} {...aria}/>}
+        props.type === 'password' ? <div className="password-field">
+          <input {...props} {...aria} type={showPassword ? 'text' : 'password'} spellCheck={false} autoCapitalize="none" autoCorrect="off"/>
+          <button type="button" className="password-toggle" aria-controls={control} disabled={props.disabled}
+            aria-label={(showPassword ? 'Ocultar ' : 'Mostrar ') + label.toLocaleLowerCase('pt-BR')}
+            onMouseDown={event => { if (document.activeElement?.id === control) event.preventDefault(); }}
+            onClick={() => setShowPassword(visible => !visible)}>
+            {showPassword ? <EyeOff size={19} aria-hidden="true"/> : <Eye size={19} aria-hidden="true"/>}
+          </button>
+        </div> : <input {...props} {...aria}/>}
     {invalid && <span id={control + '-error'} className="field-error">{error.message}</span>}
   </div>;
 }
