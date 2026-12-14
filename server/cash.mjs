@@ -1,4 +1,4 @@
-import { allow } from './auth.mjs';
+import { allow, canManageOffice } from './auth.mjs';
 import { audit, now, today } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { check, date, found, id, number, page, period, pick, search, str } from './validation.mjs';
@@ -6,7 +6,7 @@ import { check, date, found, id, number, page, period, pick, search, str } from 
 export function cashAccess(user, permission) {
   allow(user, 'cash.read');
   allow(user, permission);
-  if (permission === 'cash.write') check(user.owner === 1, 'Somente o gestor pode gerenciar os lançamentos do caixa.', undefined, 403);
+  if (permission === 'cash.write') check(canManageOffice(user), 'Sua conta não tem permissão para gerenciar o caixa.', undefined, 403);
   check(user.cashUntil > Date.now(), 'Revalide sua senha para acessar o caixa.', 'reauth', 403);
 }
 const serviceCreditPrefix = 'service-credit-';
@@ -149,5 +149,5 @@ export async function reverse(db, user, target, body) {
 
 export function allowBackup(user) {
   cashAccess(user, 'cash.read');
-  check(user.owner === 1, 'Somente a conta titular pode baixar o backup completo.', undefined, 403);
+  check(canManageOffice(user), 'Sua conta não tem permissão para baixar o backup completo.', undefined, 403);
 }

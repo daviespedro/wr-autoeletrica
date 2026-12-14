@@ -1,7 +1,7 @@
 import { BackupDownload } from '../components/BackupDownload';
 import { useState } from 'react';
 import { MessageCircle } from 'lucide-react';
-import { api, can, useQuery, useReplayableWrite } from '../lib/api';
+import { api, can, canManageOffice, useQuery, useReplayableWrite } from '../lib/api';
 import { useUnsavedForm } from '../lib/unsaved';
 import type { Company, Fiscal, Page, Part, Person, Receipt, Service, SessionUser } from '../lib/api';
 import { currency, documentLabel, fiscalTitle, phoneLabel } from '../lib/format';
@@ -184,7 +184,7 @@ export function CompanyPage({ user, onSave }: { user: SessionUser; onSave: () =>
       <FormStatus action={action}/>{writable && <div><button className="primary" disabled={action.pending}>Salvar empresa</button></div>}
     </form>}</Load>
   </section>
-  {user.owner && <section className="panel stack">
+  {canManageOffice(user) && <section className="panel stack">
     <h2>Dados e backup</h2><p className="muted">O arquivo inclui registros e anexos. Guarde a cópia em local privado.</p>
     <BackupDownload user={user}/>
   </section>}

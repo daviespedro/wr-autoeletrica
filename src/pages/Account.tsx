@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import logo from '../wr-logo.png';
 import { KeyRound, LogIn, UserPlus } from 'lucide-react';
-import { ApiError, api, can, useQuery } from '../lib/api';
+import { ApiError, api, can, canManageOffice, useQuery } from '../lib/api';
 import type { SessionUser } from '../lib/api';
 import { Empty, Field, FormStatus, Heading, Load, Notice, Pager, SearchBar, useAction, useList } from '../components/ui';
 
@@ -85,9 +85,9 @@ export function Password({ onSave }: { onSave: () => void }) {
     </form>
   </>;
 }
-type UserRecord = { id: number; username: string; name: string; active: number; owner: number; version: number; permissions: string[] };
+type UserRecord = { id: number; username: string; name: string; active: number; owner: number; developer: boolean; version: number; permissions: string[] };
 function userStatus(row: UserRecord) {
-  if (row.username === 'daviespedro') return row.active ? 'Desenvolvedor' : 'Desenvolvedor · Desativado';
+  if (row.developer) return row.active ? 'Desenvolvedor' : 'Desenvolvedor · Desativado';
   return (row.active ? 'Ativo' : 'Desativado') + (row.owner ? ' · Gestor' : '');
 }
 export function Users({ user, refreshSession }: { user: SessionUser; refreshSession: () => void }) {
@@ -96,7 +96,7 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
   const [selected, setSelected] = useState<number | 'new'>();
   const [invite, setInvite] = useState('');
   const [success, setSuccess] = useState('');
-  const writable = user.owner && can(user, 'users.write');
+  const writable = canManageOffice(user) && can(user, 'users.write');
   const current = result.data?.rows.find(row => row.id === selected);
   return <><Heading title="Usuários"/><div className="stack">
     <Notice>{success}</Notice>
@@ -117,7 +117,7 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
       <section className="panel stack"><h2>Contas internas</h2><SearchBar onSubmit={list.apply} placeholder="Nome ou usuário"/>
         {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => <div className="record" key={row.id}>
           <div><strong>{row.name}</strong><p>{row.username} · {userStatus(row)}</p></div>
-          {writable && <button className="secondary" onClick={() => { setSuccess(''); setInvite(''); setSelected(row.id); }}>Editar acesso</button>}
+          {writable && !row.developer && <button className="secondary" onClick={() => { setSuccess(''); setInvite(''); setSelected(row.id); }}>Editar acesso</button>}
         </div>)}
         <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
       </section>

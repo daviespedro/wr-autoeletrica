@@ -6,7 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { Readable } from 'node:stream';
 import { PGlite } from '@electric-sql/pglite';
 import { createApi } from '../server/api.mjs';
-import { fiscalPermissions, ownerPermissions } from '../server/auth.mjs';
+import { developerGrant, fiscalPermissions, ownerPermissions, permissionLabels } from '../server/auth.mjs';
 import { now, openDatabase } from '../server/db.mjs';
 import { postgresConnection } from '../server/postgres.mjs';
 import { importBackup, streamBackup } from '../server/backup.mjs';
@@ -45,14 +45,17 @@ function request(handler) {
 
 test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos compactados', async () => {
   const raw = await makePostgres();
-  const authIds = { owner: randomUUID(), fiscal: randomUUID() };
+  const authIds = { owner: randomUUID(), fiscal: randomUUID(), developer: randomUUID() };
   const objects = new Map();
   const onlineAccounts = new Map();
   const password = randomUUID();
   const cloud = {
     authClient: () => ({ auth: {
       getUser: async token => ({ data: { user: authIds[token] ? {id:authIds[token]} : null } }),
-      signInWithPassword: async login => ({ data:{user:login.password === password && login.email === 'gestor@example.test' ? {id:authIds.owner}:null} }),
+      signInWithPassword: async login => {
+        const account = { 'gestor@example.test': authIds.owner, 'desenvolvedor@example.test': authIds.developer }[login.email];
+        return { data:{ user: login.password === password && account ? {id:account} : null } };
+      },
       signOut: async ({ scope }) => { assert.equal(scope, 'local'); }
     }}),
     admin: { auth: { admin: {
@@ -275,12 +278,33 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     await staff(servicePath + '/close','POST',{version:finalized.version,confirmed:true});
     assert.equal((await staff('cash/entries')).rows.find(row=>row.serviceId === service.id).amount,62000);
     assert.ok((await staff('services?stage=closed')).rows.some(row=>row.id === service.id));
+    const grant = developerGrant(authIds.developer);
+    await raw.query('INSERT INTO auth.users(id) VALUES ($1)',[authIds.developer]);
+    const devProfile = await db.prepare('INSERT INTO users(username,name,permissions,createdAt,authId,email) VALUES (?,?,?,?,?,?)')
+      .run('desenvolvedor','Desenvolvedor',JSON.stringify([grant]),now(),authIds.developer,'desenvolvedor@example.test');
+    const devSession = await call('login','POST',{username:'desenvolvedor',password});
+    assert.equal(devSession.status,200);
+    const dev = as(devSession.cookie);
+    const devUser = (await dev('session')).user;
+    assert.equal(devUser.developer,true);
+    assert.equal(devUser.owner,false);
+    assert.deepEqual(devUser.permissions,Object.keys(permissionLabels));
+    assert.equal((await call('cash/opening','POST',{ amount:10000,date:'2026-11-30' },devSession.cookie)).body.field,'reauth');
+    await dev('cash/unlock','POST',{password});
+    await dev('cash/opening','POST',{amount:10000,date:'2026-11-30'});
+    const users = (await dev('users')).rows;
+    assert.equal(users.find(row=>row.id === devProfile.lastInsertRowid).developer,true);
+    assert.equal(JSON.stringify(users).includes(grant),false);
+    assert.equal((await call('users/' + devProfile.lastInsertRowid + '/reset','POST',{},manager.cookie)).status,403);
+    const devRecord = users.find(row=>row.id === devProfile.lastInsertRowid);
+    assert.equal((await call('users/' + devRecord.id,'PUT',{...devRecord,active:false},manager.cookie)).status,403);
     const profile = { name:'Nova pessoa', username:'operador-online', email:'Operador@example.test', permissions:['clients.read'] };
     assert.equal((await call('users','POST',profile,mavi.cookie)).status,403);
+    assert.equal((await call('users','POST',{...profile,permissions:[grant]},manager.cookie)).status,422);
     assert.equal((await call('users','POST',{...profile,email:'falha@example.test'},manager.cookie)).status,502);
     assert.equal(onlineAccounts.size,0);
     assert.equal((await staff('users?q=operador-online')).rows.length,0);
-    const createdUser = await staff('users','POST',profile);
+    const createdUser = await dev('users','POST',profile);
     assert.ok(createdUser.token);
     const linked = await db.prepare('SELECT authId,email FROM users WHERE id=?').get(createdUser.id);
     assert.equal(linked.authId,onlineAccounts.get('operador@example.test').id);
@@ -289,6 +313,8 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.notEqual(reissued.token,createdUser.token);
     onlineAccounts.get(linked.email).email_confirmed_at = now();
     assert.equal((await call('users/' + createdUser.id + '/reset','POST',{},manager.cookie)).status,409);
+    await db.prepare('UPDATE users SET permissions=? WHERE authId=?').run(JSON.stringify([...fiscalPermissions,grant]),authIds.fiscal);
+    assert.equal((await fiscal('session')).user.developer,false);
   } finally {
     sqlite.close();
     await raw.close();

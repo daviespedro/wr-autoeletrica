@@ -1,11 +1,11 @@
 import { Download } from 'lucide-react';
-import { ApiError } from '../lib/api';
+import { ApiError, canManageOffice } from '../lib/api';
 import type { SessionUser } from '../lib/api';
 import { FormStatus, Link, useAction } from './ui';
 
 export function BackupDownload({ user, onExpired }: {user:SessionUser; onExpired?:()=>void}) {
   const action = useAction();
-  if (!user.owner) return null;
+  if (!canManageOffice(user)) return null;
   if (user.cashUntil <= Date.now()) return <Link className="secondary" to="/caixa">Liberar o Caixa para exportar o backup</Link>;
   return <div className="stack">
     <button className="secondary" disabled={action.pending} onClick={() => void action.run(async () => {

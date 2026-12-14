@@ -2,7 +2,7 @@ import { BackupDownload } from '../components/BackupDownload';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowDownLeft, ArrowUpRight, ListFilter, LockKeyhole, Printer, UnlockKeyhole, Wallet } from 'lucide-react';
-import { ApiError, api, can, useQuery } from '../lib/api';
+import { ApiError, api, can, canManageOffice, useQuery } from '../lib/api';
 import type { CashEntry, CashSummary, Page, SessionUser } from '../lib/api';
 import { currency } from '../lib/format';
 import { DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
@@ -75,7 +75,7 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
     entryQuery.set('to', range.to);
   }
   const entries = useQuery<Page<CashEntry>>(!period || range ? 'cash/entries?' + entryQuery : null);
-  const writable = user.owner && can(user, 'cash.write');
+  const writable = canManageOffice(user) && can(user, 'cash.write');
   useEffect(() => {
     for (const error of [summary.error, entries.error, closing.error, print.error]) {
       if (error instanceof ApiError && error.field === 'reauth') relock();

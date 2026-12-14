@@ -17,6 +17,14 @@ export const permissionLabels = {
 };
 export const ownerPermissions = Object.keys(permissionLabels).filter(permission => !permission.startsWith('fiscal.'));
 export const fiscalPermissions = ['fiscal.read', 'fiscal.write', 'communication.write'];
+export const developerGrant = authId => 'internal.developer:' + authId;
+export const canManageOffice = user => Boolean(user?.owner || user?.developer);
+function accountAccess(authId, storedPermissions) {
+  const configured = JSON.parse(storedPermissions);
+  const developer = Boolean(authId && configured.includes(developerGrant(authId)));
+  const labels = Object.keys(permissionLabels);
+  return { developer, permissions: developer ? labels : configured.filter(permission => labels.includes(permission)) };
+}
 const sessionTime = 8 * 60 * 60 * 1000;
 const rememberedSessionTime = 30 * 24 * 60 * 60 * 1000;
 const inviteTime = 24 * 60 * 60 * 1000;
@@ -57,12 +65,14 @@ const clearLimit = async (db, scope) => (await db.prepare('DELETE FROM attempts 
 export async function currentUser(db, cookie) {
   const raw = cookie?.match(/(?:^|;\s*)wr_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (!raw) return null;
-  const value = (await db.prepare(`SELECT u.id, u.username, u.name, u.permissions, u.owner, s.token, s.cashUntil
+  const value = (await db.prepare(`SELECT u.id, u.username, u.name, u.permissions, u.owner, s.token, s.cashUntil${db.cloud ? ',u.authId' : ''}
     FROM sessions s JOIN users u ON u.id=s.userId WHERE s.token=? AND s.expires>? AND u.active=1`).get(digest(raw), Date.now()));
-  return value ? { ...value, cloud: Boolean(db.cloud), permissions: JSON.parse(value.permissions) } : null;
+  if (!value) return null;
+  const { authId, permissions, ...profile } = value;
+  return { ...profile, ...accountAccess(authId, permissions), cloud: Boolean(db.cloud) };
 }
 export const publicUser = user => user && ({
-  id: user.id, username: user.username, name: user.name, permissions: user.permissions, owner: Boolean(user.owner), cloud: Boolean(user.cloud),
+  id: user.id, username: user.username, name: user.name, permissions: user.permissions, owner: Boolean(user.owner), developer: user.developer, cloud: Boolean(user.cloud),
   cashUntil: user.cashUntil > Date.now() ? user.cashUntil : 0
 });
 function cookie(raw, age, secure) {
@@ -194,9 +204,9 @@ export async function usersList(db, user, query) {
   allow(user, 'users.read');
   const { limit, offset } = page(query);
   const term = search(query);
-  const rows = (await db.prepare(`SELECT id,name,username,active,permissions,owner,createdAt,version FROM users
+  const rows = (await db.prepare(`SELECT id,name,username,active,permissions,owner,createdAt,version${db.cloud ? ',authId' : ''} FROM users
     WHERE name LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\' ORDER BY username LIMIT ? OFFSET ?`).all(term, term, limit + 1, offset));
-  return { rows: rows.slice(0, limit).map(row => ({ ...row, permissions: JSON.parse(row.permissions) })), more: rows.length > limit };
+  return { rows: rows.slice(0, limit).map(({authId,permissions,...row}) => ({ ...row, ...accountAccess(authId, permissions) })), more: rows.length > limit };
 }
 export async function writeUser(db, user, body, userId) {
   allowUserManagement(user);
@@ -211,9 +221,11 @@ export async function writeUser(db, user, body, userId) {
       return { id: created, token: (await invite(db, created, user.id)) };
     }
     const stored = found((await db.prepare('SELECT * FROM users WHERE id=?').get(userId)));
+    check(!accountAccess(stored.authId, stored.permissions).developer,
+      'O acesso individual de desenvolvedor é protegido. Use Minha senha para alterar a própria senha.', undefined, 403);
     version(stored, body.version);
     const active = pick(body.active, [true, false], 'active');
-    check(!stored.owner || (user.owner && active && ['users.read', 'users.write'].every(permission => permissions.includes(permission))),
+    check(!stored.owner || (canManageOffice(user) && active && ['users.read', 'users.write'].every(permission => permissions.includes(permission))),
       'A conta gestora deve permanecer ativa e com acesso administrativo.', undefined, 403);
     const changed = username !== stored.username || Number(active) !== stored.active ||
       JSON.stringify(permissions) !== JSON.stringify(JSON.parse(stored.permissions).sort());
@@ -229,7 +241,7 @@ export async function writeUser(db, user, body, userId) {
 }
 function allowUserManagement(user) {
   allow(user, 'users.write');
-  check(user.owner, 'Somente o gestor pode gerenciar usuários.', undefined, 403);
+  check(canManageOffice(user), 'Sua conta não tem permissão para gerenciar usuários.', undefined, 403);
 }
 async function cloudInvite(db, address, authId) {
   const admin = db.cloud.admin.auth.admin;
@@ -275,7 +287,8 @@ export async function resetUser(db, user, userId) {
   check(userId !== user.id, 'Use Minha senha para trocar a senha da sua conta.', undefined, 403);
   return (await withTransaction(db, async () => {
     if (db.cloud) {
-      const stored = found(await db.prepare('SELECT active,email,authId FROM users WHERE id=?').get(id(userId, 'id')));
+      const stored = found(await db.prepare('SELECT active,email,authId,permissions FROM users WHERE id=?').get(id(userId, 'id')));
+      check(!accountAccess(stored.authId, stored.permissions).developer, 'O acesso individual de desenvolvedor é protegido.', undefined, 403);
       check(stored.active && stored.email && stored.authId, 'Reative o usuário antes de gerar o convite.', undefined, 409);
       const { data, error } = await db.cloud.admin.auth.admin.getUserById(stored.authId);
       check(!error && data.user?.email?.toLowerCase() === stored.email.toLowerCase(), 'A conta de e-mail não está disponível.', undefined, 409);

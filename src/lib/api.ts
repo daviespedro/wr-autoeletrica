@@ -69,7 +69,7 @@ export function useQuery<T>(path: string | null) {
   };
 }
 export type Page<T> = { rows: T[]; more: boolean };
-export type SessionUser = { id: number; name: string; username: string; permissions: string[]; owner: boolean; cloud?: boolean; cashUntil: number };
+export type SessionUser = { id: number; name: string; username: string; permissions: string[]; owner: boolean; developer?: boolean; cloud?: boolean; cashUntil: number };
 export type Company = { id: number; name: string; taxId: string; address: string; phone: string; email: string; version: number };
 export type Person = { id: number; name: string; personType: string; taxId?: string; phone: string; otherPhone: string; email: string; address: string; notes: string; archived: number; version: number };
 export type Part = { id: number; code: string; name: string; description: string; price: number; cost: number | null; supplierId: number | null; archived: number; version: number };
@@ -83,6 +83,7 @@ export type Fiscal = { id: number; clientId: number; clientName: string; service
 export type CashSummary = { opening: { amount: number; date: string; author: string } | null; balance: number; credits: number; debits: number };
 export type CashEntry = { id: number; kind: string; amount: number; date: string; description: string; author: string; serviceId?: number; documentId?: number; reversalOf?: number; reversedBy?: number; automatic?: number };
 export const can = (user: SessionUser, permission: string) => user.permissions.includes(permission);
+export const canManageOffice = (user: SessionUser) => user.owner || Boolean(user.developer);
 export type Receipt = {
   id: number; clientId: number; clientName: string; serviceId: number | null;
   date: string; amount: number; method: string; description: string; version: number;
