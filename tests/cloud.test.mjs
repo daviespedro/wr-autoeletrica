@@ -273,9 +273,8 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     assert.ok((await staff('dashboard')).board.waiting.rows.some(row=>row.id === service.id));
     const servicePath = 'services/' + service.id;
     const draft = await staff(servicePath);
-    const priced = await staff(servicePath,'PUT',{ ...draft, labor:62000 });
-    const finalized = await staff(servicePath + '/complete','POST',{version:priced.version});
-    await staff(servicePath + '/close','POST',{version:finalized.version,confirmed:true});
+    const closed = await staff(servicePath,'PUT',{ ...draft, description:'Atendimento finalizado', labor:62000, advance:'close', confirmed:true });
+    assert.ok(closed.closed);
     assert.equal((await staff('cash/entries')).rows.find(row=>row.serviceId === service.id).amount,62000);
     assert.ok((await staff('services?stage=closed')).rows.some(row=>row.id === service.id));
     const grant = developerGrant(authIds.developer);

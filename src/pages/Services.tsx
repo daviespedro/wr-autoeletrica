@@ -45,7 +45,7 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
   const [dirty, setDirty] = useState(false);
   const writable = can(user, 'services.write');
   const editing = writable && (!id || row?.status === 'rascunho');
-  const formKey = row ? JSON.stringify([row.clientId, row.date, row.description, row.labor, row.items]) : undefined;
+  const formKey = row ? JSON.stringify([row.id, row.clientId, row.date, row.description, row.labor, row.items]) : undefined;
   return <>
     <Heading title={id ? printable ? 'Comprovante de serviço' : 'Serviço #' + id : 'Novo serviço'}/>
     <div className="stack">
@@ -66,7 +66,8 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
           </div>}
           {editing && <ServiceForm key={formKey} row={row} onChange={() => setDirty(true)} onSaved={saved => {
             setDirty(false);
-            navigate('/servicos/' + saved.id, 'Serviço salvo com sucesso.');
+            navigate('/servicos/' + saved.id, saved.closed ? 'Serviço concluído. Caixa atualizado.' :
+              saved.status === 'concluído' ? 'Manutenção finalizada.' : 'Serviço salvo com sucesso.');
             if (id) result.reload();
           }}/>}
           {writable && row && row.status !== 'cancelado' && <ServiceActions key={row.version} row={row} reload={result.reload} dirty={dirty}/>}
@@ -81,19 +82,28 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
   const setDirty = useUnsavedForm();
   const markChanged = () => { setDirty(true); onChange(); };
   const [items, setItems] = useState<{ key: string; item?: Item; picked?: number; price: number }[]>(() => (row?.items ?? []).map(item => ({ key: crypto.randomUUID(), item, price: item.unitPrice })));
-  return <form className="panel stack" onChange={event => { if (event.target instanceof Element && event.target.hasAttribute('name')) markChanged(); }} onSubmit={event => action.submit(event, async data => {
-    const values = Object.fromEntries(data);
-    const draft = {
-      clientId: values.clientId, date: values.date, description: values.description, labor: moneyValue(data.get('labor'), 'labor'), version: row?.version,
-      items: items.map((entry, index) => ({
-        partId: data.get('item-' + entry.key), quantity: Number(data.get('quantity-' + entry.key)),
-        unitPrice: moneyValue(data.get('price-' + entry.key), 'items.' + index + '.unitPrice')
-      }))
-    };
-    const saved = await write<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', draft);
-    setDirty(false);
-    onSaved(saved);
-  }, '')}>
+  return <form className="panel stack" onChange={event => { if (event.target instanceof Element && event.target.hasAttribute('name')) markChanged(); }} onSubmit={event => {
+    const { submitter } = event.nativeEvent as SubmitEvent;
+    const advance = submitter instanceof HTMLButtonElement && submitter.name === 'advance' ? submitter.value : undefined;
+    action.submit(event, async data => {
+      const values = Object.fromEntries(data);
+      const draft = {
+        clientId: values.clientId, date: values.date, description: values.description, labor: moneyValue(data.get('labor'), 'labor'), version: row?.version,
+        items: items.map((entry, index) => ({
+          partId: data.get('item-' + entry.key), quantity: Number(data.get('quantity-' + entry.key)),
+          unitPrice: moneyValue(data.get('price-' + entry.key), 'items.' + index + '.unitPrice')
+        }))
+      };
+      const closing = advance === 'close';
+      const total = draft.items.reduce((sum, item) => sum + item.quantity * (item.unitPrice ?? 0), draft.labor ?? 0);
+      if (closing && !confirmServicePayment(total)) return;
+      const saved = await write<Service>(row ? 'services/' + row.id : 'services', row ? 'PUT' : 'POST', {
+        ...draft, ...(advance && { advance }), ...(closing && { confirmed: true })
+      });
+      setDirty(false);
+      onSaved(saved);
+    }, '');
+  }}>
     <div className="toolbar">
       <h2>{row ? 'Editar serviço' : 'Dados do atendimento'}</h2>
       {row && <span className="muted">{serviceStage(row)}</span>}
@@ -116,23 +126,21 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
     </div>)}
     {row && <div><strong>Total registrado {currency(row.total)}</strong></div>}
     <FormStatus action={action}/>
-    <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : row?.started_at ? 'Salvar serviço' : 'Salvar rascunho'}</button></div>
+    <div className="actions">
+      <button className="secondary" disabled={action.pending}>{action.pending ? 'Salvando…' : row?.started_at ? 'Salvar serviço' : 'Salvar rascunho'}</button>
+      {row && <button className="secondary" name="advance" value="complete" disabled={action.pending}>Finalizar manutenção</button>}
+      <button className="primary" name="advance" value="close" disabled={action.pending}>Concluir serviço</button>
+    </div>
   </form>;
 }
 function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => void; dirty: boolean }) {
   const action = useAction();
   const [cancel, setCancel] = useState(false);
-  const hasWorkDetails = Boolean(row.description.trim() || row.items.length);
   return <section className="panel stack">
     <div className="actions">
-      {row.status === 'rascunho' && <>
-        {!row.started_at && <button className="primary" disabled={action.pending || dirty} onClick={() => void action.run(async () => {
+      {row.status === 'rascunho' && !row.started_at && <button className="secondary" disabled={action.pending || dirty} onClick={() => void action.run(async () => {
           await api('services/' + row.id + '/start', 'POST', { version: row.version }); reload();
-        })}>Iniciar manutenção</button>}
-        <button className={row.started_at ? 'primary' : 'secondary'} disabled={action.pending || dirty || !hasWorkDetails} onClick={() => void action.run(async () => {
-          await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
-        })}>Finalizar manutenção</button>
-      </>}
+      })}>Iniciar manutenção</button>}
       {row.status === 'concluído' && !row.closed && <button className="primary" disabled={action.pending} onClick={() => {
         if (confirmServicePayment(row.total)) void action.run(async () => {
           await api('services/' + row.id + '/close', 'POST', { version: row.version, confirmed: true });
@@ -145,8 +153,7 @@ function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => vo
         });
       }}>Descartar rascunho</button> : <button className="secondary danger" onClick={() => setCancel(value => !value)}>{cancel ? 'Fechar cancelamento' : 'Cancelar serviço'}</button>}
     </div>
-    {dirty ? <p className="muted">Salve as alterações antes de mudar a etapa.</p> :
-      row.status === 'rascunho' && !hasWorkDetails && <p className="muted">Salve uma descrição ou adicione uma peça para concluir o serviço.</p>}
+    {dirty && row.status === 'rascunho' && !row.started_at && <p className="muted">Salve as alterações antes de iniciar a manutenção.</p>}
     {cancel && <form className="stack" onSubmit={event => action.submit(event, async data => {
       await api('services/' + row.id + '/cancel', 'POST', { version: row.version, reason: data.get('reason') }); reload();
     })}><Field name="reason" label="Motivo do cancelamento" required maxLength={600} error={action.error}/>

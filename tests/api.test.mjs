@@ -234,6 +234,45 @@ test('conclusão retira o serviço do painel e registra no caixa uma única vez'
   } finally { app.db.close(); }
 });
 
+test('conclusão pelo formulário salva os campos e evita pagamentos duplicados', async () => {
+  const app = setup();
+  try {
+    const { manager } = await users(app);
+    const { client } = await personas(manager);
+    const part = await ok(manager, 'parts', 'POST', { code:'F1', name:'Fusível', price:1000 });
+    const draft = { clientId:client.id, date:day, description:'Inspeção', labor:10000, items:[] };
+    const saved = await ok(manager, 'services', 'POST', draft);
+    const path = 'services/' + saved.id;
+    const update = { ...draft, version:saved.version, description:'Troca de fusíveis', labor:15000,
+      items:[{ partId:part.id, quantity:2, unitPrice:1200 }], advance:'close', requestKey:randomUUID() };
+    assert.equal((await manager(path, 'PUT', update)).status, 422);
+    assert.deepEqual(await ok(manager, path), saved);
+
+    await ok(manager, 'cash/unlock', 'POST', { password:pass });
+    await ok(manager, 'cash/opening', 'POST', { date:day, amount:0 });
+    const deposit = { date:day, kind:'entrada', amount:5000, description:'Sinal', serviceId:saved.id, requestKey:randomUUID() };
+    await ok(manager, 'cash/entries', 'POST', deposit);
+    const submission = { ...update, confirmed:true };
+    const [closed, replay] = await Promise.all([ok(manager, path, 'PUT', submission), ok(manager, path, 'PUT', submission)]);
+    assert.deepEqual(replay, closed);
+    assert.ok(closed.closed);
+    assert.equal(closed.description, update.description);
+    assert.equal(closed.items[0].quantity, 2);
+    assert.equal(closed.total, 17400);
+    assert.deepEqual(await ok(manager, path + '/close', 'POST', { version:saved.version, confirmed:true }), closed);
+    assert.equal((await manager('cash/entries', 'POST', { ...deposit, requestKey:randomUUID() })).status, 409);
+    const entries = (await ok(manager, 'cash/entries')).rows.filter(row => row.serviceId === saved.id);
+    assert.deepEqual(entries.map(row => row.amount), [12400, 5000]);
+    assert.match(entries[0].description, /Troca de fusíveis/);
+
+    const newService = { ...draft, advance:'close', confirmed:true, requestKey:randomUUID() };
+    const [created, repeated] = await Promise.all([ok(manager, 'services', 'POST', newService), ok(manager, 'services', 'POST', newService)]);
+    assert.deepEqual(repeated, created);
+    assert.ok(created.closed);
+    assert.equal((await ok(manager, 'cash')).balance, 27400);
+  } finally { app.db.close(); }
+});
+
 test('reenvio de nota e anexos devolve os registros já salvos', async () => {
   const app = setup();
   try {

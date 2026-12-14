@@ -81,8 +81,9 @@ function requestKey(value) {
 }
 export async function creditedServiceAmount(db, serviceId) {
   const row = await db.prepare(`SELECT CAST(coalesce(sum(e.amount),0) AS BIGINT) AS amount FROM cash_entries e
-    WHERE e.serviceId=? AND e.kind='entrada' AND e.reversalOf IS NULL
-    AND NOT EXISTS (SELECT 1 FROM cash_entries r WHERE r.reversalOf=e.id)`).get(serviceId);
+    LEFT JOIN documents d ON d.id=e.documentId AND e.serviceId IS NULL
+    WHERE (e.serviceId=? OR d.serviceId=?) AND e.kind='entrada' AND e.reversalOf IS NULL
+    AND NOT EXISTS (SELECT 1 FROM cash_entries r WHERE r.reversalOf=e.id)`).get(serviceId, serviceId);
   return row.amount;
 }
 // Called only inside the service closure transaction.
@@ -112,18 +113,24 @@ export async function saveEntry(db, user, body) {
   const description = str(body.description, 'description', { required: true, max: 600 });
   const serviceId = id(body.serviceId, 'serviceId');
   const documentId = id(body.documentId, 'documentId');
-  const fields = [kind, amount, day, description, serviceId, documentId, null];
-  const data = JSON.stringify(fields);
+  const data = JSON.stringify([kind, amount, day, description, serviceId, documentId, null]);
   return (await withTransaction(db, async () => {
     const previous = (await previousRequest(db, user, key, data));
     if (previous) return previous;
     const start = (await opening(db));
     check(start && day >= start.date, 'Informe uma data a partir da abertura do caixa.', 'date');
-    const service = serviceId ? found((await db.prepare('SELECT clientId FROM services WHERE id=?').get(serviceId))) : null;
     const doc = documentId ? found((await db.prepare('SELECT clientId,serviceId FROM documents WHERE id=? AND archived=0').get(documentId))) : null;
-    check(!service || !doc || (service.clientId === doc.clientId && (!doc.serviceId || doc.serviceId === serviceId)),
+    const linkedId = serviceId ?? doc?.serviceId ?? null;
+    const service = linkedId ? found(await db.prepare('SELECT clientId,total,status FROM services WHERE id=?').get(linkedId)) : null;
+    check(!service || !doc || (service.clientId === doc.clientId && (!doc.serviceId || doc.serviceId === linkedId)),
       'Os vínculos devem corresponder ao mesmo atendimento.', 'documentId');
-    const result = (await save(db, user, key, data, fields));
+    if (service && kind === 'entrada') {
+      check(service.status !== 'cancelado', 'Este serviço foi cancelado.', 'serviceId', 409);
+      const remaining = service.total - await creditedServiceAmount(db, linkedId);
+      check(amount <= remaining, remaining <= 0 ? 'O valor deste serviço já está registrado no caixa.' :
+        'O valor do lançamento ultrapassa o saldo a receber deste serviço.', 'amount', 409);
+    }
+    const result = await save(db, user, key, data, [kind, amount, day, description, linkedId, documentId, null]);
     (await audit(db, user.id, 'cash.post', result.id));
     return result;
   }));

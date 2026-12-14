@@ -182,6 +182,7 @@ export async function saveService(db, user, body, target) {
   const serviceDate = date(body.date);
   const description = str(body.description, 'description', { max: 3000 });
   const labor = number(body.labor, 'labor');
+  const advance = body.advance === undefined ? undefined : pick(body.advance, ['complete', 'close'], 'advance');
   check(Array.isArray(body.items) && body.items.length <= 100, 'Informe até 100 itens.', 'items');
   return withTransaction(db, () => replayableWrite(db, user, 'services/' + (target ?? 'new'), body, async () => {
     const old = target ? (await readService(db, target)) : null;
@@ -212,6 +213,10 @@ export async function saveService(db, user, body, target) {
     const insert = db.prepare('INSERT INTO service_items(serviceId,partId,code,name,quantity,unitPrice) VALUES (?,?,?,?,?,?)');
     for (const item of items) (await insert.run(target, item.partId, item.code, item.name, item.quantity, item.unitPrice));
     (await audit(db, user.id, 'services.save', target));
+    if (advance) {
+      await applyServiceAction(db, user, await readService(db, target), 'complete', body);
+      if (advance === 'close') await applyServiceAction(db, user, await readService(db, target), 'close', body);
+    }
     return (await readService(db, target));
   }));
 }
@@ -221,32 +226,37 @@ export async function serviceAction(db, user, target, action, body) {
     const row = (await readService(db, target));
     if (action === 'close' && row.status === 'concluído' && row.closed && body.confirmed === true) return row;
     version(row, body.version);
-    const time = now();
-    if (action === 'start') {
-      check(row.status === 'rascunho' && !row.started_at, 'Este serviço já saiu da fila de espera.', undefined, 409);
-      (await db.prepare('UPDATE services SET started_at=?,updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, time, user.id, target));
-    } else if (action === 'complete') {
-      check(row.status === 'rascunho', 'Somente rascunhos podem ser concluídos.', undefined, 409);
-      check(row.description.trim() || row.items.length, 'Salve uma descrição ou adicione uma peça antes de concluir o serviço.', 'description');
-      const client = (await db.prepare('SELECT name, taxId, phone, address FROM clients WHERE id=?').get(row.clientId));
-      const snapshot = JSON.stringify({ company: (await company(db)), client });
-      (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)
-        .run(snapshot, time, user.id, time, target));
-    } else if (action === 'close') {
-      check(row.status === 'concluído', 'Finalize a manutenção antes de concluir o serviço.', undefined, 409);
-      check(body.confirmed === true, 'Confirme que o pagamento integral foi recebido.');
-      const credited = await creditedServiceAmount(db, row.id);
-      if (credited < row.total) await creditService(db, user, row, row.total - credited);
-      await db.prepare('UPDATE services SET updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, user.id, target);
-    } else {
-      check(row.status !== 'cancelado', 'Este serviço já foi cancelado.', undefined, 409);
-      if (row.closed) check(!await creditedServiceAmount(db, row.id),
-        'O gestor precisa estornar os recebimentos vinculados no caixa antes de cancelar este serviço.', undefined, 409);
-      const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho' || Boolean(row.started_at), max: 600 });
-      (await db.prepare(`UPDATE services SET status='cancelado',cancelReason=?,canceledAt=?,canceledBy=?,updatedAt=?,version=version+1 WHERE id=?`)
-        .run(reason || 'Rascunho descartado', time, user.id, time, target));
-    }
-    (await audit(db, user.id, 'services.' + action, target));
-    return (await readService(db, target));
+    await applyServiceAction(db, user, row, action, body);
+    return await readService(db, target);
   }));
+}
+
+async function applyServiceAction(db, user, row, action, body) {
+  const target = row.id;
+  const time = now();
+  if (action === 'start') {
+    check(row.status === 'rascunho' && !row.started_at, 'Este serviço já saiu da fila de espera.', undefined, 409);
+    (await db.prepare('UPDATE services SET started_at=?,updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, time, user.id, target));
+  } else if (action === 'complete') {
+    check(row.status === 'rascunho', 'Somente rascunhos podem ser concluídos.', undefined, 409);
+    check(row.description.trim() || row.items.length, 'Salve uma descrição ou adicione uma peça antes de concluir o serviço.', 'description');
+    const client = (await db.prepare('SELECT name, taxId, phone, address FROM clients WHERE id=?').get(row.clientId));
+    const snapshot = JSON.stringify({ company: (await company(db)), client });
+    (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)
+      .run(snapshot, time, user.id, time, target));
+  } else if (action === 'close') {
+    check(row.status === 'concluído', 'Finalize a manutenção antes de concluir o serviço.', undefined, 409);
+    check(body.confirmed === true, 'Confirme que o pagamento integral foi recebido.');
+    const credited = await creditedServiceAmount(db, row.id);
+    if (credited < row.total) await creditService(db, user, row, row.total - credited);
+    await db.prepare('UPDATE services SET updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, user.id, target);
+  } else {
+    check(row.status !== 'cancelado', 'Este serviço já foi cancelado.', undefined, 409);
+    if (row.closed) check(!await creditedServiceAmount(db, row.id),
+      'O gestor precisa estornar os recebimentos vinculados no caixa antes de cancelar este serviço.', undefined, 409);
+    const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho' || Boolean(row.started_at), max: 600 });
+    (await db.prepare(`UPDATE services SET status='cancelado',cancelReason=?,canceledAt=?,canceledBy=?,updatedAt=?,version=version+1 WHERE id=?`)
+      .run(reason || 'Rascunho descartado', time, user.id, time, target));
+  }
+  (await audit(db, user.id, 'services.' + action, target));
 }
