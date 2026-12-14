@@ -5,7 +5,7 @@ import type { Fiscal, Service, SessionUser } from './lib/api';
 import { Add, Empty, Heading, Link, Load, Notice, showDate, showTime, useAction } from './components/ui';
 import { Brand, Login, Password, Users } from './pages/Account';
 import { Catalog, CatalogDetail, CompanyPage } from './pages/Catalog';
-import { Services, ServicePage, serviceStages } from './pages/Services';
+import { Services, ServicePage, serviceStages, confirmServicePayment } from './pages/Services';
 import { FiscalClient, FiscalList, FiscalPage } from './pages/Fiscal';
 import { Cash, CashClosingPage } from './pages/Cash';
 import { QuotePage, VehiclePage, WorkshopList } from './pages/Quotes';
@@ -309,15 +309,16 @@ const boardColumns = [
   { stage:'quote', title:'Em orçamento', icon:FileText, empty:'Nenhum orçamento aguardando resposta.' },
   { stage:'waiting', title:serviceStages.waiting, icon:Clock3, empty:'Nenhum serviço na fila.' },
   { stage:'working', title:serviceStages.working, icon:Wrench, empty:'Nenhum serviço em manutenção.' },
-  { stage:'finished', title:'Finalizados', icon:CircleCheck, empty:'Nenhum serviço finalizado.' }
+  { stage:'finished', title:'Finalizados', icon:CircleCheck, empty:'Nenhum serviço aguardando conclusão.' }
 ] as const;
 
 const nextStage = {
   quote: { target: 'waiting', label: 'Colocar na fila', success: 'Serviço criado na fila.' },
   waiting: { target: 'working', label: 'Iniciar manutenção', success: 'Serviço em manutenção.' },
-  working: { target: 'finished', label: 'Concluir serviço', success: 'Serviço finalizado.' }
+  working: { target: 'finished', label: 'Finalizar manutenção', success: 'Manutenção finalizada.' },
+  finished: { target: null, label: 'Concluir serviço', success: 'Serviço concluído. Caixa atualizado.' }
 } as const;
-type StageMove = { from: keyof typeof nextStage; id: string | number; version: number };
+type StageMove = { from: keyof typeof nextStage; id: string | number; version: number; total: number };
 
 function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; writable: boolean; reload: () => void }) {
   const action = useAction();
@@ -327,11 +328,12 @@ function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; wri
   const moveCard = (move: StageMove) => {
     if (action.pending) return;
     if (move.from === 'quote' && !window.confirm('Aprovar o orçamento e criar um serviço na fila? As peças e os valores ficam no orçamento. Preencha-os no serviço conforme o que for executado.')) return;
+    if (move.from === 'finished' && !confirmServicePayment(move.total)) return;
     const path = move.from === 'quote' ? `quotes/${move.id}/queue` :
-      `services/${move.id}/${move.from === 'waiting' ? 'start' : 'complete'}`;
+      `services/${move.id}/${move.from === 'waiting' ? 'start' : move.from === 'working' ? 'complete' : 'close'}`;
     void action.run(async () => {
       try {
-        await api(path, 'POST', { version: move.version });
+        await api(path, 'POST', { version: move.version, ...(move.from === 'finished' && { confirmed: true }) });
       } finally {
         reload();
       }
@@ -373,10 +375,10 @@ function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; wri
         </header>
         {rows.length ? <ul className="stage-list">{rows.map(row => {
           const quote = 'numero' in row;
-          const move = writable && stage !== 'finished' ? { from: stage, id: row.id, version: row.version } : undefined;
+          const move = writable ? { from: stage, id: row.id, version: row.version, total: quote ? 0 : row.total } : undefined;
           const reference = quote ? 'Orçamento #' + row.numero : 'Serviço #' + row.id;
           const date = quote ? '' : ' · ' + (stage === 'finished' && row.completedAt ? showTime(row.completedAt) : showDate(row.date));
-          return <li key={row.id} className={move ? 'stage-card-item' : undefined} draggable={Boolean(move) && !action.pending}
+          return <li key={row.id} className={move ? 'stage-card-item' : undefined} draggable={Boolean(move) && stage !== 'finished' && !action.pending}
             onDragStart={event => {
               if (!move || action.pending) { event.preventDefault(); return; }
               event.dataTransfer.setData('text/plain', reference);

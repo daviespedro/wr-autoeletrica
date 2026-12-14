@@ -1,14 +1,15 @@
 import { allow } from './auth.mjs';
 import { audit, now, today } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
-import { period } from './workshop.mjs';
-import { check, date, found, id, number, page, pick, search, str } from './validation.mjs';
+import { check, date, found, id, number, page, period, pick, search, str } from './validation.mjs';
 
 export function cashAccess(user, permission) {
   allow(user, 'cash.read');
   allow(user, permission);
+  if (permission === 'cash.write') check(user.owner === 1, 'Somente o gestor pode gerenciar os lançamentos do caixa.', undefined, 403);
   check(user.cashUntil > Date.now(), 'Revalide sua senha para acessar o caixa.', 'reauth', 403);
 }
+const serviceCreditPrefix = 'service-credit-';
 const opening = async db => (await db.prepare('SELECT o.*,u.name AS author FROM cash_opening o JOIN users u ON u.id=o.actor WHERE o.id=1').get()) ?? null;
 export async function cashSummary(db, user) {
   cashAccess(user, 'cash.read');
@@ -18,7 +19,9 @@ export async function cashSummary(db, user) {
   return { opening: start, ...totals, balance: (start?.amount ?? 0) + totals.credits - totals.debits };
 }
 const entryDetails = `SELECT e.id,e.kind,e.amount,e.date,e.description,e.serviceId,e.documentId,e.reversalOf,e.createdAt,
-    u.name AS author, r.id AS reversedBy FROM cash_entries e JOIN users u ON u.id=e.actor
+    u.name AS author, r.id AS reversedBy,
+    CASE WHEN e.requestKey LIKE '${serviceCreditPrefix}%' THEN 1 ELSE 0 END AS automatic
+    FROM cash_entries e JOIN users u ON u.id=e.actor
     LEFT JOIN cash_entries r ON r.reversalOf=e.id`;
 
 export async function cashClosing(db, user, query) {
@@ -73,7 +76,21 @@ export async function openCash(db, user, body) {
 function requestKey(value) {
   const key = str(value, 'requestKey', { required: true, max: 64 });
   check(/^[\w-]{16,64}$/.test(key), 'Identificador de operação inválido.', 'requestKey');
+  check(!key.startsWith(serviceCreditPrefix), 'Identificador reservado para lançamentos automáticos.', 'requestKey');
   return key;
+}
+export async function creditedServiceAmount(db, serviceId) {
+  const row = await db.prepare(`SELECT CAST(coalesce(sum(e.amount),0) AS BIGINT) AS amount FROM cash_entries e
+    WHERE e.serviceId=? AND e.kind='entrada' AND e.reversalOf IS NULL
+    AND NOT EXISTS (SELECT 1 FROM cash_entries r WHERE r.reversalOf=e.id)`).get(serviceId);
+  return row.amount;
+}
+// Called only inside the service closure transaction.
+export async function creditService(db, user, row, amount) {
+  const description = ['Serviço #' + row.id, row.clientName, row.description].filter(Boolean).join(' · ').slice(0, 600);
+  const values = ['entrada', amount, today(), description, row.id, null, null];
+  const entry = await save(db, user, serviceCreditPrefix + row.id, JSON.stringify(values), values);
+  await audit(db, user.id, 'cash.service', entry.id);
 }
 async function save(db, user, key, body, values) {
   const created = (await db.prepare(`INSERT INTO cash_entries(requestKey,requestBody,kind,amount,date,description,serviceId,documentId,reversalOf,actor,createdAt)

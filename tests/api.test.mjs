@@ -192,6 +192,48 @@ test('painel separa orçamentos, fila, manutenção e serviços finalizados', as
   } finally { app.db.close(); }
 });
 
+test('conclusão retira o serviço do painel e registra no caixa uma única vez', async () => {
+  const app = setup();
+  try {
+    const { manager, fiscal } = await users(app);
+    const staff = app.as(await app.accept((await app.provision('atendente', ['services.read','services.write','cash.read','cash.write'])).token));
+    const { client } = await personas(manager);
+    const service = await ok(staff,'services','POST',{ clientId:client.id,date:day,description:'Inspeção',labor:62000,items:[] });
+    const path = 'services/' + service.id;
+    assert.equal((await staff(path + '/close','POST',{ version:service.version,confirmed:true })).status,409);
+    const finalized = await ok(staff,path + '/complete','POST',{ version:service.version });
+    assert.equal((await ok(staff,'dashboard')).board.finished.count,1);
+    assert.equal((await staff(path + '/close','POST',{ version:finalized.version })).status,422);
+    assert.equal((await fiscal(path + '/close','POST',{ version:finalized.version,confirmed:true })).status,403);
+    await ok(manager,'cash/unlock','POST',{ password:pass });
+    assert.equal((await ok(manager,'cash')).balance,0);
+    await ok(manager,'cash/opening','POST',{ date:day,amount:0 });
+    await ok(manager,'cash/entries','POST',{ date:day,kind:'entrada',amount:20000,description:'Sinal',serviceId:service.id,requestKey:randomUUID() });
+    const request = { version:finalized.version, confirmed:true };
+    const [closed, retry] = await Promise.all([ok(staff,path + '/close','POST',request),ok(staff,path + '/close','POST',request)]);
+    assert.deepEqual(retry,closed);
+    assert.ok(closed.closed);
+    assert.equal((await ok(staff,'dashboard')).board.finished.count,0);
+    assert.equal((await ok(staff,'services?stage=closed')).rows[0].id,service.id);
+    const automatic = (await ok(manager,'cash/entries')).rows.filter(row => row.automatic);
+    assert.equal(automatic.length,1);
+    assert.equal(automatic[0].amount,42000);
+    assert.equal(automatic[0].serviceId,service.id);
+    assert.equal((await ok(manager,'cash')).balance,62000);
+    assert.equal((await ok(manager,'cash/closing?mode=day&date=' + automatic[0].date)).rows.some(row => row.id === automatic[0].id),true);
+    await ok(staff,'cash/unlock','POST',{ password:pass });
+    assert.equal((await staff('cash/entries/' + automatic[0].id + '/reverse','POST',{ reason:'Teste',requestKey:randomUUID() })).status,403);
+    assert.equal((await staff('cash/opening','POST',{ date:day,amount:0 })).status,403);
+    assert.equal((await staff('cash/entries','POST',{ date:day,kind:'saída',amount:1,description:'Teste',requestKey:randomUUID() })).status,403);
+    assert.equal((await staff(path + '/cancel','POST',{ version:closed.version,reason:'Teste' })).status,409);
+    for (const row of (await ok(manager,'cash/entries')).rows) {
+      await ok(manager,'cash/entries/' + row.id + '/reverse','POST',{ reason:'Estorno de teste',requestKey:randomUUID() });
+    }
+    assert.equal((await ok(manager,'cash')).balance,0);
+    assert.equal((await ok(staff,path + '/cancel','POST',{ version:closed.version,reason:'Estorno confirmado' })).status,'cancelado');
+  } finally { app.db.close(); }
+});
+
 test('reenvio de nota e anexos devolve os registros já salvos', async () => {
   const app = setup();
   try {

@@ -4,8 +4,8 @@ import { audit, now, today } from './db.mjs';
 import { decodeAttachment, documentBytes, storeDocument, withUploads } from './document-storage.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
-import { activeEntity, period } from './workshop.mjs';
-import { check, date, found, id, number, page, pick, search, str, version } from './validation.mjs';
+import { activeEntity } from './workshop.mjs';
+import { check, date, found, id, number, page, period, pick, search, str, version } from './validation.mjs';
 
 export const fileLimit = 5 * 1024 * 1024;
 const fiscalSelect = 'SELECT f.*, c.name AS clientName FROM fiscal f JOIN clients c ON c.id=f.clientId';

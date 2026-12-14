@@ -1,7 +1,7 @@
 import { BackupDownload } from '../components/BackupDownload';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { LockKeyhole, Printer, UnlockKeyhole } from 'lucide-react';
+import { ListFilter, LockKeyhole, Printer, UnlockKeyhole } from 'lucide-react';
 import { ApiError, api, can, useQuery } from '../lib/api';
 import type { CashEntry, CashSummary, Page, SessionUser } from '../lib/api';
 import { currency } from '../lib/format';
@@ -41,6 +41,7 @@ type ClosingReport = Closing & { company: { name: string; taxId: string }; rows:
 
 function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
   const [view, setView] = useState<CashView>('general');
+  const [managing, setManaging] = useState(false);
   const period = view === 'general' ? null : view;
   const [day, setDay] = useState(today);
   const [month, setMonth] = useState(() => today().slice(0, 7));
@@ -64,7 +65,7 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
     entryQuery.set('to', range.to);
   }
   const entries = useQuery<Page<CashEntry>>(!period || range ? 'cash/entries?' + entryQuery : null);
-  const writable = can(user, 'cash.write');
+  const writable = user.owner && can(user, 'cash.write');
   useEffect(() => {
     for (const error of [summary.error, entries.error, closing.error, print.error]) {
       if (error instanceof ApiError && error.field === 'reauth') relock();
@@ -121,10 +122,15 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
         </Load>}
         <FormStatus action={print}/>
       </section>
-      <Load {...summary} retry={summary.reload}>
-        {summary.data && writable && <CashForm key={String(Boolean(summary.data.opening))} opened={Boolean(summary.data.opening)}
+      {writable && <div>
+        <button className="secondary" type="button" aria-expanded={managing} onClick={() => setManaging(value => !value)}>
+          <ListFilter size={16} aria-hidden="true"/>{managing ? 'Fechar gerenciamento' : 'Gerenciar lançamentos'}
+        </button>
+      </div>}
+      {writable && managing && <Load {...summary} retry={summary.reload}>
+        {summary.data && <CashForm key={String(Boolean(summary.data.opening))} opened={Boolean(summary.data.opening)}
           minDate={summary.data.opening?.date} fiscal={can(user,'fiscal.read')} onSaved={refresh} onExpired={relock}/>}
-      </Load>
+      </Load>}
       <section className="panel stack">
         <h2>{period ? (daily ? 'Movimentações do dia' : 'Movimentações do mês') : 'Todas as movimentações'}</h2>
         <SearchBar onSubmit={list.apply} placeholder="Descrição do lançamento">
@@ -136,7 +142,7 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
         </SearchBar>
         <Load loading={closing.loading || entries.loading} error={closing.error ?? entries.error} retry={closing.error ? closing.reload : entries.reload}>
           {!entries.data?.rows.length ? <Empty>Nenhuma movimentação neste período.</Empty> : entries.data.rows.map(row =>
-            <Entry key={row.id} row={row} writable={writable} onSaved={refresh} onExpired={relock}/>)}
+            <Entry key={row.id} row={row} writable={writable && managing} onSaved={refresh} onExpired={relock}/>)}
           <Pager page={list.page} setPage={list.setPage} more={entries.data?.more}/>
         </Load>
       </section>
@@ -226,6 +232,7 @@ function Entry({ row, writable, onSaved, onExpired }: { row: CashEntry; writable
   return <div className="stack item">
     <div className="record"><div>
       <strong>#{row.id} · {row.description}</strong><p>{showDate(row.date)} · {row.kind} · {row.author}</p>
+      {!!row.automatic && <p>Lançado automaticamente na conclusão</p>}
       {(row.serviceId || row.documentId) && <p>{row.serviceId ? 'Serviço #' + row.serviceId + ' ' : ''}{row.documentId ? 'Documento #' + row.documentId : ''}</p>}
       {(row.reversalOf || row.reversedBy) && <p>{row.reversalOf ? 'Estorno do lançamento #' + row.reversalOf : 'Estornado pelo lançamento #' + row.reversedBy}</p>}
     </div><strong className="numeric">{currency(row.amount)}</strong></div>

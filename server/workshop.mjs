@@ -1,8 +1,9 @@
 import { allow, has } from './auth.mjs';
+import { creditedServiceAmount, creditService } from './cash.mjs';
 import { audit, now } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
-import { check, date, email, found, id, number, page, phone, pick, search, str, taxId, version } from './validation.mjs';
+import { check, date, email, found, id, number, page, period, phone, pick, search, str, taxId, version } from './validation.mjs';
 
 const tables = ['clients', 'suppliers', 'parts'];
 const personFields = ['name', 'personType', 'taxId', 'phone', 'otherPhone', 'email', 'address', 'notes'];
@@ -121,19 +122,15 @@ export async function options(db, user, query) {
   return (await db.prepare(`SELECT ${fields} FROM ${type} WHERE archived=0 AND ${expression} LIKE ? ESCAPE '\\' ORDER BY name LIMIT 60`).all(term));
 }
 
-const serviceSelect = `SELECT s.*,c.name AS clientName FROM services s JOIN clients c ON c.id=s.clientId`;
+const closedService = `EXISTS (SELECT 1 FROM audit a WHERE a.action='services.close' AND a.target=CAST(s.id AS TEXT))`;
+const serviceSelect = `SELECT s.*,c.name AS clientName, ${closedService} AS closed FROM services s JOIN clients c ON c.id=s.clientId`;
 const stageFilters = {
   waiting: "s.status='rascunho' AND s.started_at IS NULL",
   working: "s.status='rascunho' AND s.started_at IS NOT NULL",
-  finished: "s.status='concluído'",
+  finished: `s.status='concluído' AND NOT ${closedService}`,
+  closed: `s.status='concluído' AND ${closedService}`,
   cancelled: "s.status='cancelado'"
 };
-export function period(query) {
-  const from = query.get('from') ? date(query.get('from'), 'from') : '1900-01-01';
-  const to = query.get('to') ? date(query.get('to'), 'to') : '9999-12-31';
-  check(from <= to, 'A data final deve ser igual ou posterior à inicial.', 'to');
-  return [from, to];
-}
 export async function servicesList(db, user, query) {
   allow(user, 'services.read');
   const term = search(query);
@@ -222,6 +219,7 @@ export async function serviceAction(db, user, target, action, body) {
   allow(user, 'services.write');
   return (await withTransaction(db, async () => {
     const row = (await readService(db, target));
+    if (action === 'close' && row.status === 'concluído' && row.closed && body.confirmed === true) return row;
     version(row, body.version);
     const time = now();
     if (action === 'start') {
@@ -234,8 +232,16 @@ export async function serviceAction(db, user, target, action, body) {
       const snapshot = JSON.stringify({ company: (await company(db)), client });
       (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)
         .run(snapshot, time, user.id, time, target));
+    } else if (action === 'close') {
+      check(row.status === 'concluído', 'Finalize a manutenção antes de concluir o serviço.', undefined, 409);
+      check(body.confirmed === true, 'Confirme que o pagamento integral foi recebido.');
+      const credited = await creditedServiceAmount(db, row.id);
+      if (credited < row.total) await creditService(db, user, row, row.total - credited);
+      await db.prepare('UPDATE services SET updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, user.id, target);
     } else {
       check(row.status !== 'cancelado', 'Este serviço já foi cancelado.', undefined, 409);
+      if (row.closed) check(!await creditedServiceAmount(db, row.id),
+        'O gestor precisa estornar os recebimentos vinculados no caixa antes de cancelar este serviço.', undefined, 409);
       const reason = str(body.reason, 'reason', { required: !body.discard || row.status !== 'rascunho' || Boolean(row.started_at), max: 600 });
       (await db.prepare(`UPDATE services SET status='cancelado',cancelReason=?,canceledAt=?,canceledBy=?,updatedAt=?,version=version+1 WHERE id=?`)
         .run(reason || 'Rascunho descartado', time, user.id, time, target));

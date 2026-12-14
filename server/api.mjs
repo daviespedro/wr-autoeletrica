@@ -128,7 +128,7 @@ const routes = [
   route('POST', /^services$/, async ({ db, user, body }) => success((await saveService(db, user, body)))),
   route('GET', /^services\/(\d+)$/, async ({ db, user, params }) => success((await getService(db, user, target(params))))),
   route('PUT', /^services\/(\d+)$/, async ({ db, user, params, body }) => success((await saveService(db, user, body, target(params))))),
-  route('POST', /^services\/(\d+)\/(start|complete|cancel)$/, async ({ db, user, params, body }) =>
+  route('POST', /^services\/(\d+)\/(start|complete|close|cancel)$/, async ({ db, user, params, body }) =>
     success(await serviceAction(db, user, target(params), params[2], body))),
   route('GET', /^receipts$/, async ({ db, user, query }) => success((await receiptsList(db, user, query)))),
   route('POST', /^receipts$/, async ({ db, user, body }) => success((await saveReceipt(db, user, body)))),

@@ -247,6 +247,13 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     const service = await staff('quotes/' + pending.id + '/queue','POST',{version:1});
     assert.equal((await staff('quotes/' + pending.id)).resultado,'aprovado');
     assert.ok((await staff('dashboard')).board.waiting.rows.some(row=>row.id === service.id));
+    const servicePath = 'services/' + service.id;
+    const draft = await staff(servicePath);
+    const priced = await staff(servicePath,'PUT',{ ...draft, labor:62000 });
+    const finalized = await staff(servicePath + '/complete','POST',{version:priced.version});
+    await staff(servicePath + '/close','POST',{version:finalized.version,confirmed:true});
+    assert.equal((await staff('cash/entries')).rows.find(row=>row.serviceId === service.id).amount,62000);
+    assert.ok((await staff('services?stage=closed')).rows.some(row=>row.id === service.id));
   } finally {
     sqlite.close();
     await raw.close();

@@ -30,6 +30,12 @@ export function date(value, field = 'date') {
   'Informe uma data válida.', field);
   return value;
 }
+export function period(query) {
+  const from = query.get('from') ? date(query.get('from'), 'from') : '1900-01-01';
+  const to = query.get('to') ? date(query.get('to'), 'to') : '9999-12-31';
+  check(from <= to, 'A data final deve ser igual ou posterior à inicial.', 'to');
+  return [from, to];
+}
 export function email(value) {
   const result = str(value, 'email', { max: 254 });
   check(!result || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result), 'Informe um e-mail válido.', 'email');

@@ -2,8 +2,8 @@ import { allow } from './auth.mjs';
 import { audit, now, today } from './db.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
-import { activeEntity, company, period } from './workshop.mjs';
-import { check, date, found, id, number, page, pick, search, str, version } from './validation.mjs';
+import { activeEntity, company } from './workshop.mjs';
+import { check, date, found, id, number, page, period, pick, search, str, version } from './validation.mjs';
 
 const methods = ['Pix', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Transferência', 'Outro'];
 const select = 'SELECT r.*,c.name AS clientName FROM receipts r JOIN clients c ON c.id=r.clientId';

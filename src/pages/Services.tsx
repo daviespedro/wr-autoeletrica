@@ -8,12 +8,15 @@ import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, Whatsapp, moneyValue, option, showDate, showTime, today, useAction, useList } from '../components/ui';
 
 export const serviceStages = {
-  waiting: 'Aguardando início', working: 'Em manutenção', finished: 'Finalizado', cancelled: 'Cancelado'
+  waiting: 'Aguardando início', working: 'Em manutenção', finished: 'Finalizado', closed: 'Concluído', cancelled: 'Cancelado'
 } as const;
+export const confirmServicePayment = (total: number) => window.confirm(total > 0 ?
+  `Confirma o recebimento integral de ${currency(total)}? O caixa registra apenas o valor ainda não lançado para este serviço.` :
+  'Concluir este serviço com valor zero?');
 
 function serviceStage(row: Service) {
   if (row.status === 'cancelado') return serviceStages.cancelled;
-  if (row.status === 'concluído') return serviceStages.finished;
+  if (row.status === 'concluído') return row.closed ? serviceStages.closed : serviceStages.finished;
   return row.started_at ? serviceStages.working : serviceStages.waiting;
 }
 
@@ -128,8 +131,14 @@ function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => vo
         })}>Iniciar manutenção</button>}
         <button className={row.started_at ? 'primary' : 'secondary'} disabled={action.pending || dirty || !hasWorkDetails} onClick={() => void action.run(async () => {
           await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
-        })}>Concluir serviço</button>
+        })}>Finalizar manutenção</button>
       </>}
+      {row.status === 'concluído' && !row.closed && <button className="primary" disabled={action.pending} onClick={() => {
+        if (confirmServicePayment(row.total)) void action.run(async () => {
+          await api('services/' + row.id + '/close', 'POST', { version: row.version, confirmed: true });
+          reload();
+        }, 'Serviço concluído. Caixa atualizado.');
+      }}>Concluir serviço</button>}
       {row.status === 'rascunho' && !row.started_at ? <button className="secondary danger" disabled={action.pending} onClick={() => {
         if (window.confirm('Descartar este rascunho de serviço?')) void action.run(async () => {
           await api('services/' + row.id + '/cancel', 'POST', { version: row.version, discard: true }); reload();
