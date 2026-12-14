@@ -53,7 +53,8 @@ export function moneyValue(value: FormDataEntryValue | null, field: string, opti
   return amount;
 }
 export function Money({ name, label, value, error, required, field }: { field?: string; name: string; label: string; value?: number | null; error?: Error; required?: boolean }) {
-  return <Field name={name} field={field} label={label} defaultValue={value != null ? numberLabel(value) : ''} error={error} inputMode="decimal" required={required} placeholder="0,00"/>;
+  return <Field name={name} field={field} label={label} defaultValue={value != null ? numberLabel(value) : ''} error={error}
+    inputMode="decimal" required={required} placeholder="0,00" onFocus={event => event.currentTarget.select()}/>;
 }
 type Selection = { id: number; name: string; price?: number; code?: string; clientId?: number };
 export function Picker({ type, name, label, selected, error, required, client, onSelect, field }: {

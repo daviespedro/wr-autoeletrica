@@ -229,7 +229,7 @@ export async function serviceAction(db, user, target, action, body) {
       (await db.prepare('UPDATE services SET started_at=?,updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, time, user.id, target));
     } else if (action === 'complete') {
       check(row.status === 'rascunho', 'Somente rascunhos podem ser concluídos.', undefined, 409);
-      check(row.description, 'Salve a descrição antes de concluir o serviço.', 'description');
+      check(row.description.trim() || row.items.length, 'Salve uma descrição ou adicione uma peça antes de concluir o serviço.', 'description');
       const client = (await db.prepare('SELECT name, taxId, phone, address FROM clients WHERE id=?').get(row.clientId));
       const snapshot = JSON.stringify({ company: (await company(db)), client });
       (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)

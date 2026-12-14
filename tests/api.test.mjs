@@ -626,13 +626,20 @@ test('serviço em rascunho aceita descrição pendente e permite retirar peças 
     const part = await ok(manager, 'parts', 'POST', { name: 'Terminal', code: 'TER-1', price: 100 });
     const draft = await ok(manager, 'services', 'POST', { clientId: client.id, date: day, labor: 0, items: [{ partId: part.id, quantity: 2 }] });
     const path = 'services/' + draft.id;
-    assert.equal((await manager(path + '/complete', 'POST', { version: draft.version })).status, 422);
     const updated = await ok(manager, path, 'PUT', { ...draft, description: 'Revisão elétrica', items: [] });
     assert.equal(updated.items.length, 0);
     assert.equal(updated.total, 0);
     assert.equal((await ok(manager, path + '/complete', 'POST', { version: updated.version })).status, 'concluído');
     const extra = await ok(manager, 'services', 'POST', { clientId: client.id, date: day, labor: 0, items: [] });
+    assert.equal((await manager('services/' + extra.id + '/complete', 'POST', { version: extra.version })).status, 422);
     assert.equal((await ok(manager, 'services/' + extra.id + '/cancel', 'POST', { discard: true, version: extra.version })).cancelReason, 'Rascunho descartado');
+    const partsOnly = await ok(manager, 'services', 'POST', { clientId: client.id, date: day, labor: 70000, items: [{ partId: part.id, quantity: 1 }] });
+    const started = await ok(manager, 'services/' + partsOnly.id + '/start', 'POST', { version: partsOnly.version });
+    const finished = await ok(manager, 'services/' + partsOnly.id + '/complete', 'POST', { version: started.version });
+    assert.equal(finished.status, 'concluído');
+    assert.equal(finished.description, '');
+    assert.equal(finished.total, partsOnly.total);
+    assert.deepEqual(finished.items, partsOnly.items);
   } finally { app.db.close(); }
 });
 

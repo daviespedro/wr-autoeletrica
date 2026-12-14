@@ -119,13 +119,14 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
 function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => void; dirty: boolean }) {
   const action = useAction();
   const [cancel, setCancel] = useState(false);
+  const hasWorkDetails = Boolean(row.description.trim() || row.items.length);
   return <section className="panel stack">
     <div className="actions">
       {row.status === 'rascunho' && <>
         {!row.started_at && <button className="primary" disabled={action.pending || dirty} onClick={() => void action.run(async () => {
           await api('services/' + row.id + '/start', 'POST', { version: row.version }); reload();
         })}>Iniciar manutenção</button>}
-        <button className={row.started_at ? 'primary' : 'secondary'} disabled={action.pending || dirty || !row.description} onClick={() => void action.run(async () => {
+        <button className={row.started_at ? 'primary' : 'secondary'} disabled={action.pending || dirty || !hasWorkDetails} onClick={() => void action.run(async () => {
           await api('services/' + row.id + '/complete', 'POST', { version: row.version }); reload();
         })}>Concluir serviço</button>
       </>}
@@ -135,7 +136,8 @@ function ServiceActions({ row, reload, dirty }: { row: Service; reload: () => vo
         });
       }}>Descartar rascunho</button> : <button className="secondary danger" onClick={() => setCancel(value => !value)}>{cancel ? 'Fechar cancelamento' : 'Cancelar serviço'}</button>}
     </div>
-    {dirty && <p className="muted">Salve as alterações antes de mudar a etapa.</p>}
+    {dirty ? <p className="muted">Salve as alterações antes de mudar a etapa.</p> :
+      row.status === 'rascunho' && !hasWorkDetails && <p className="muted">Salve uma descrição ou adicione uma peça para concluir o serviço.</p>}
     {cancel && <form className="stack" onSubmit={event => action.submit(event, async data => {
       await api('services/' + row.id + '/cancel', 'POST', { version: row.version, reason: data.get('reason') }); reload();
     })}><Field name="reason" label="Motivo do cancelamento" required maxLength={600} error={action.error}/>
