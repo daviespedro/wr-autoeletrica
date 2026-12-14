@@ -121,8 +121,6 @@ td a:not(.secondary) { color: #ff9aa7; text-decoration: underline; text-underlin
 .stage-empty { padding: 10px 4px 14px; }
 @media(max-width:1240px) { .stage-board { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width:570px) { .stage-board { grid-template-columns: 1fr; } }
-.metric strong { font: 700 clamp(24px,3vw,34px) 'Chakra Petch',sans-serif; display: block; margin-top: 6px; overflow-wrap: anywhere; }
-.metric { background: linear-gradient(145deg,#19191d,#101012); }
 h2 { font: 700 21px 'Chakra Petch',sans-serif; }
 h3 { font-size: 17px; font-weight: 700; }
 .caption { font-size: 14px; color: #a9a9b2; }
@@ -329,6 +327,48 @@ h3 { font-size: 17px; font-weight: 700; }
   th, td { padding-inline: 8px; }
 }
 .cash-period { align-items: end; }
+.cash-period-switch { display: flex; flex-wrap: wrap; gap: 5px; border: 1px solid #2b2b30; background: #0b0b0d; border-radius: 14px; padding: 4px; }
+.cash-period-switch .secondary { border-color: transparent; background: transparent; }
+.cash-period-switch .secondary:hover { background: #242429; }
+.cash-flow-balance { --cash-tone: #eeedf2; }
+.cash-flow-entry { --cash-tone: #75dfaa; }
+.cash-flow-exit { --cash-tone: #ff8c9b; }
+.cash-metric {
+  display: grid; grid-template-rows: auto 1fr; gap: 12px; min-width: 0; padding: 14px 16px;
+  border: 1px solid #2d2d32; border-top: 2px solid color-mix(in srgb,var(--cash-tone) 58%,#232328);
+  border-radius: 14px; background: #151518;
+}
+.cash-metric-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #cdcbd2; font-weight: 600; }
+.cash-flow-icon {
+  display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 9px;
+  background: color-mix(in srgb,var(--cash-tone) 13%,#141417); color: var(--cash-tone);
+}
+.cash-value { color: var(--cash-tone); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cash-metric > .cash-value { align-self: end; font: 700 clamp(22px, 2.35vw, 32px)/1.2 'Chakra Petch',sans-serif; }
+.cash-entry {
+  display: grid; gap: 12px; min-width: 0; padding: 13px 14px; border: 1px solid #2b2b30;
+  border-inline-start: 3px solid color-mix(in srgb,var(--cash-tone) 63%,#232328);
+  background: #151518; border-radius: 12px;
+}
+.cash-entry-main { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(0,auto); align-items: start; gap: 10px 12px; }
+.cash-entry-details { overflow-wrap: anywhere; }
+.cash-entry-details p { color: #adadb6; font-size: 14px; }
+.cash-entry-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; }
+.cash-entry-amount { display: grid; justify-items: end; gap: 2px; text-align: end; }
+.cash-entry-amount span { color: #adadb6; font-size: 13px; }
+.cash-entry-amount .cash-value { font-size: 18px; }
+.cash-report .cash-flow-entry { --cash-tone: #12663f; }
+.cash-report .cash-flow-exit { --cash-tone: #a5142b; }
+.cash-report :is(.cash-flow-entry,.cash-flow-exit) { color: var(--cash-tone); font-weight: 700; }
+
+@media screen and (width < 570px) {
+  .cash-metrics { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .cash-metric { gap: 4px; padding: 10px 12px; }
+  .cash-period-switch { width: 100%; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .cash-period-switch :is(.primary,.secondary) { width: 100%; padding-inline: 4px; font-size: 14px; }
+  .cash-entry-main { grid-template-columns: auto minmax(0,1fr); }
+  .cash-entry-amount { grid-column: 2; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+}
 
 @page { size: A4 portrait; margin: 14mm; }
 @media print {

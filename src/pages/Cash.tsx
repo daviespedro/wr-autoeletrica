@@ -1,7 +1,7 @@
 import { BackupDownload } from '../components/BackupDownload';
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ListFilter, LockKeyhole, Printer, UnlockKeyhole } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ListFilter, LockKeyhole, Printer, UnlockKeyhole, Wallet } from 'lucide-react';
 import { ApiError, api, can, useQuery } from '../lib/api';
 import type { CashEntry, CashSummary, Page, SessionUser } from '../lib/api';
 import { currency } from '../lib/format';
@@ -38,6 +38,16 @@ type Closing = {
   credits: number; debits: number; balance: number;
 };
 type ClosingReport = Closing & { company: { name: string; taxId: string }; rows: CashEntry[]; generatedAt: string };
+const cashFlow = {
+  entry: { label:'Entrada', sign:'+', icon:ArrowDownLeft },
+  exit: { label:'Saída', sign:'−', icon:ArrowUpRight }
+} as const;
+type CashFlow = keyof typeof cashFlow;
+const movementFlow = (row: CashEntry): CashFlow => row.kind === 'entrada' ? 'entry' : 'exit';
+function cashAmount(value: number, flow?: CashFlow) {
+  const sign = flow ? cashFlow[flow].sign : value < 0 ? '−' : '';
+  return (sign ? sign + ' ' : '') + currency(Math.abs(value));
+}
 
 function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
   const [view, setView] = useState<CashView>('general');
@@ -76,7 +86,7 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
     <div className="stack no-print">
       <section className="panel stack">
         <div className="toolbar">
-          <div className="actions" role="group" aria-label="Período do caixa">
+          <div className="cash-period-switch" role="group" aria-label="Período do caixa">
             {(Object.keys(views) as CashView[]).map(key => <button key={key} type="button"
               className={view === key ? 'primary' : 'secondary'} aria-pressed={view === key}
               onClick={() => { setView(key); list.setPage(1); }}>{views[key]}</button>)}
@@ -95,10 +105,10 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
           </div>
           <Load {...closing} retry={closing.reload}>
             {range && closingPath && <>
-              <div className="cards">
+              <div className="cards cash-metrics">
                 <Metric label="Saldo anterior" value={range.openingBalance}/>
-                <Metric label="Entradas do período" value={range.credits}/>
-                <Metric label="Saídas do período" value={range.debits}/>
+                <Metric label="Entradas do período" value={range.credits} flow="entry"/>
+                <Metric label="Saídas do período" value={range.debits} flow="exit"/>
                 <Metric label="Saldo final do período" value={range.balance}/>
               </div>
               {range.opened && <p className="muted">Abertura de {currency(range.opened.amount)} registrada em {showDate(range.opened.date)} · {range.opened.author}</p>}
@@ -112,10 +122,10 @@ function Ledger({ user, relock }: { user: SessionUser; relock: () => void }) {
         </> : <Load {...summary} retry={summary.reload}>
           {summary.data && <>
             <h2>Resumo geral</h2>
-            <div className="cards">
+            <div className="cards cash-metrics">
               <Metric label="Saldo geral" value={summary.data.balance}/>
-              <Metric label="Total de entradas" value={summary.data.credits}/>
-              <Metric label="Total de saídas" value={summary.data.debits}/>
+              <Metric label="Total de entradas" value={summary.data.credits} flow="entry"/>
+              <Metric label="Total de saídas" value={summary.data.debits} flow="exit"/>
             </div>
             {summary.data.opening && <p className="muted">Abertura de {currency(summary.data.opening.amount)} em {showDate(summary.data.opening.date)} · {summary.data.opening.author}</p>}
           </>}
@@ -174,26 +184,31 @@ export function CashClosingPage({ user, mode }: { user: SessionUser; mode: Perio
 function PrintedClosing({ period, report, preview }: { period: Period; report: ClosingReport; preview?: boolean }) {
   const title = period === 'day' ? 'Fechamento do dia' : 'Fechamento do mês';
   const date = report.from === report.to ? showDate(report.from) : showDate(report.from) + ' a ' + showDate(report.to);
-  return <PrintDocument company={report.company} title={title} date={date} className={preview ? '' : 'document-print-only'}>
-    <DocumentTotals label="Saldo final" value={currency(report.balance)} lines={[
-      { label:'Saldo anterior', value:currency(report.openingBalance) },
+  return <PrintDocument company={report.company} title={title} date={date} className={'cash-report' + (preview ? '' : ' document-print-only')}>
+    <DocumentTotals label="Saldo final" value={cashAmount(report.balance)} lines={[
+      { label:'Saldo anterior', value:cashAmount(report.openingBalance) },
       ...(report.opened ? [{ label:'Abertura no período', value:currency(report.opened.amount) }] : []),
-      { label:'Entradas', value:currency(report.credits) },
-      { label:'Saídas', value:currency(report.debits) }
+      { label:'Entradas', value:<span className="cash-flow-entry">{cashAmount(report.credits,'entry')}</span> },
+      { label:'Saídas', value:<span className="cash-flow-exit">{cashAmount(report.debits,'exit')}</span> }
     ]}/>
     <div className="table-scroll" tabIndex={0} role="region" aria-label="Movimentações do fechamento"><table>
       <thead><tr><th scope="col">Data</th><th scope="col">Lançamento</th><th scope="col">Tipo</th><th scope="col" className="numeric">Valor</th></tr></thead>
       <tbody>{report.rows.length ? report.rows.map(row => <tr key={row.id}>
         <td>{showDate(row.date)}</td>
         <td>#{row.id} · {row.description}{row.reversalOf ? ' · Estorno de #' + row.reversalOf : ''}</td>
-        <td>{row.kind}</td><td className="numeric">{currency(row.amount)}</td>
+        <td>{cashFlow[movementFlow(row)].label}</td>
+        <td className={`numeric cash-flow-${movementFlow(row)}`}>{cashAmount(row.amount,movementFlow(row))}</td>
       </tr>) : <tr><td colSpan={4}>Nenhuma movimentação neste período.</td></tr>}</tbody>
     </table></div>
     <p className="document-footer">Gerado em {showTime(report.generatedAt)}</p>
   </PrintDocument>;
 }
-function Metric({ label, value }: { label: string; value: number }) {
-  return <div className="panel metric"><span className="muted">{label}</span><strong>{currency(value)}</strong></div>;
+function Metric({ label, value, flow }: { label: string; value: number; flow?: CashFlow }) {
+  const Icon = flow ? cashFlow[flow].icon : Wallet;
+  return <div className={`cash-metric cash-flow-${flow ?? 'balance'}`}>
+    <div className="cash-metric-header"><span>{label}</span><span className="cash-flow-icon"><Icon size={18} aria-hidden="true"/></span></div>
+    <strong className="cash-value">{cashAmount(value,flow)}</strong>
+  </div>;
 }
 
 function CashForm({ opened, minDate, fiscal, onSaved, onExpired }: { opened: boolean; minDate?: string; fiscal: boolean; onSaved: () => void; onExpired: () => void }) {
@@ -228,14 +243,21 @@ function Entry({ row, writable, onSaved, onExpired }: { row: CashEntry; writable
   const action = useAction();
   const [open, setOpen] = useState(false);
   const request = useRef(crypto.randomUUID());
+  const flow = movementFlow(row);
+  const { icon: Icon, label } = cashFlow[flow];
   useEffect(() => { if (action.error instanceof ApiError && action.error.field === 'reauth') onExpired(); }, [action.error, onExpired]);
-  return <div className="stack item">
-    <div className="record"><div>
-      <strong>#{row.id} · {row.description}</strong><p>{showDate(row.date)} · {row.kind} · {row.author}</p>
-      {!!row.automatic && <p>Lançado automaticamente na conclusão</p>}
-      {(row.serviceId || row.documentId) && <p>{row.serviceId ? 'Serviço #' + row.serviceId + ' ' : ''}{row.documentId ? 'Documento #' + row.documentId : ''}</p>}
-      {(row.reversalOf || row.reversedBy) && <p>{row.reversalOf ? 'Estorno do lançamento #' + row.reversalOf : 'Estornado pelo lançamento #' + row.reversedBy}</p>}
-    </div><strong className="numeric">{currency(row.amount)}</strong></div>
+  return <article className={`cash-entry cash-flow-${flow}`}>
+    <div className="cash-entry-main">
+      <span className="cash-flow-icon"><Icon size={18} aria-hidden="true"/></span>
+      <div className="cash-entry-details">
+        <strong>{row.description}</strong>
+        <p className="cash-entry-meta"><span>#{row.id}</span><time dateTime={row.date}>{showDate(row.date)}</time><span>{row.author}</span></p>
+        {!!row.automatic && <p>Lançado automaticamente na conclusão</p>}
+        {(row.serviceId || row.documentId) && <p>{row.serviceId ? 'Serviço #' + row.serviceId + ' ' : ''}{row.documentId ? 'Documento #' + row.documentId : ''}</p>}
+        {(row.reversalOf || row.reversedBy) && <p>{row.reversalOf ? 'Estorno do lançamento #' + row.reversalOf : 'Estornado pelo lançamento #' + row.reversedBy}</p>}
+      </div>
+      <div className="cash-entry-amount"><span>{label}</span><strong className="cash-value">{cashAmount(row.amount,flow)}</strong></div>
+    </div>
     {writable && !row.reversalOf && !row.reversedBy && <div><button className="secondary danger" onClick={() => setOpen(value => !value)}>{open ? 'Fechar estorno' : 'Estornar'}</button></div>}
     {open && <form className="fields-inline" onSubmit={event => action.submit(event, async data => {
       await api('cash/entries/' + row.id + '/reverse', 'POST', { reason: data.get('reason'), requestKey: request.current });
@@ -244,6 +266,6 @@ function Entry({ row, writable, onSaved, onExpired }: { row: CashEntry; writable
       <Field name="reason" label="Motivo do estorno" maxLength={500} required error={action.error}/>
       <button className="secondary danger" disabled={action.pending}>Confirmar estorno</button>
     </form>}
-    <FormStatus action={action}/>
-  </div>;
+    {(action.error || action.success) && <FormStatus action={action}/>}
+  </article>;
 }
