@@ -182,7 +182,7 @@ export async function saveService(db, user, body, target) {
   const serviceDate = date(body.date);
   const description = str(body.description, 'description', { max: 3000 });
   const labor = number(body.labor, 'labor');
-  const advance = body.advance === undefined ? undefined : pick(body.advance, ['complete', 'close'], 'advance');
+  const advance = body.advance === undefined ? undefined : pick(body.advance, ['start', 'complete', 'close'], 'advance');
   check(Array.isArray(body.items) && body.items.length <= 100, 'Informe até 100 itens.', 'items');
   return withTransaction(db, () => replayableWrite(db, user, 'services/' + (target ?? 'new'), body, async () => {
     const old = target ? (await readService(db, target)) : null;
@@ -214,7 +214,7 @@ export async function saveService(db, user, body, target) {
     for (const item of items) (await insert.run(target, item.partId, item.code, item.name, item.quantity, item.unitPrice));
     (await audit(db, user.id, 'services.save', target));
     if (advance) {
-      await applyServiceAction(db, user, await readService(db, target), 'complete', body);
+      await applyServiceAction(db, user, await readService(db, target), advance === 'close' ? 'complete' : advance, body);
       if (advance === 'close') await applyServiceAction(db, user, await readService(db, target), 'close', body);
     }
     return (await readService(db, target));
@@ -224,7 +224,13 @@ export async function serviceAction(db, user, target, action, body) {
   allow(user, 'services.write');
   return (await withTransaction(db, async () => {
     const row = (await readService(db, target));
-    if (action === 'close' && row.status === 'concluído' && row.closed && body.confirmed === true) return row;
+    const started = action === 'start' && row.status === 'rascunho' && row.started_at;
+    const finished = action === 'complete' && row.status === 'concluído';
+    const closed = action === 'close' && row.status === 'concluído' && row.closed && body.confirmed === true;
+    if (started || finished || closed) {
+      number(body.version, 'version', { min: 1 });
+      return row;
+    }
     version(row, body.version);
     await applyServiceAction(db, user, row, action, body);
     return await readService(db, target);
@@ -239,7 +245,8 @@ async function applyServiceAction(db, user, row, action, body) {
     (await db.prepare('UPDATE services SET started_at=?,updatedAt=?,actor=?,version=version+1 WHERE id=?').run(time, time, user.id, target));
   } else if (action === 'complete') {
     check(row.status === 'rascunho', 'Somente rascunhos podem ser concluídos.', undefined, 409);
-    check(row.description.trim() || row.items.length, 'Salve uma descrição ou adicione uma peça antes de concluir o serviço.', 'description');
+    check(row.description.trim() || row.items.length || row.labor > 0,
+      'Informe a descrição do trabalho, o valor da mão de obra ou uma peça antes de finalizar.', 'description');
     const client = (await db.prepare('SELECT name, taxId, phone, address FROM clients WHERE id=?').get(row.clientId));
     const snapshot = JSON.stringify({ company: (await company(db)), client });
     (await db.prepare(`UPDATE services SET status='concluído',snapshot=?,completedAt=?,completedBy=?,updatedAt=?,version=version+1 WHERE id=?`)

@@ -176,7 +176,7 @@ test('painel separa orçamentos, fila, manutenção e serviços finalizados', as
     assert.ok(started.started_at);
     assert.equal(started.id,service.id);
     assert.equal(started.total,service.total);
-    assert.equal((await manager('services/'+service.id+'/start','POST',{version:service.version})).status,409);
+    assert.deepEqual(await ok(manager,'services/'+service.id+'/start','POST',{version:service.version}),started);
     assert.equal((await manager('services/'+service.id+'/cancel','POST',{version:started.version,discard:true})).status,422);
     const current = (await ok(manager,'dashboard')).board;
     assert.equal(current.waiting.count,0);
@@ -185,6 +185,7 @@ test('painel separa orçamentos, fila, manutenção e serviços finalizados', as
     assert.equal((await ok(manager,'services?stage=working')).rows[0].id,service.id);
     const finished = await ok(manager,'services/'+service.id+'/complete','POST',{version:started.version});
     assert.equal(finished.status,'concluído');
+    assert.deepEqual(await ok(manager,'services/'+service.id+'/complete','POST',{version:started.version}),finished);
     const last = (await ok(manager,'dashboard')).board;
     assert.equal(last.working.count,0);
     assert.equal(last.finished.rows[0].id,service.id);
@@ -241,7 +242,13 @@ test('conclusão pelo formulário salva os campos e evita pagamentos duplicados'
     const { client } = await personas(manager);
     const part = await ok(manager, 'parts', 'POST', { code:'F1', name:'Fusível', price:1000 });
     const draft = { clientId:client.id, date:day, description:'Inspeção', labor:10000, items:[] };
-    const saved = await ok(manager, 'services', 'POST', draft);
+    const start = { ...draft, advance:'start', requestKey:randomUUID() };
+    const [saved, repeatedStart] = await Promise.all([ok(manager, 'services', 'POST', start), ok(manager, 'services', 'POST', start)]);
+    assert.deepEqual(repeatedStart, saved);
+    assert.ok(saved.started_at);
+    const initialBoard = (await ok(manager, 'dashboard')).board;
+    assert.equal(initialBoard.waiting.count, 0);
+    assert.deepEqual(initialBoard.working.rows.map(row => row.id), [saved.id]);
     const path = 'services/' + saved.id;
     const update = { ...draft, version:saved.version, description:'Troca de fusíveis', labor:15000,
       items:[{ partId:part.id, quantity:2, unitPrice:1200 }], advance:'close', requestKey:randomUUID() };
@@ -265,7 +272,7 @@ test('conclusão pelo formulário salva os campos e evita pagamentos duplicados'
     assert.deepEqual(entries.map(row => row.amount), [12400, 5000]);
     assert.match(entries[0].description, /Troca de fusíveis/);
 
-    const newService = { ...draft, advance:'close', confirmed:true, requestKey:randomUUID() };
+    const newService = { ...draft, description:'', advance:'close', confirmed:true, requestKey:randomUUID() };
     const [created, repeated] = await Promise.all([ok(manager, 'services', 'POST', newService), ok(manager, 'services', 'POST', newService)]);
     assert.deepEqual(repeated, created);
     assert.ok(created.closed);

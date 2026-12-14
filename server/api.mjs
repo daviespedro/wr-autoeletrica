@@ -72,12 +72,14 @@ async function dashboard(db, user) {
   allow(user);
   const latest = new URLSearchParams({ limit: '5' });
   const servicesAllowed = has(user, 'services.read');
-  const stages = servicesAllowed ? await serviceStages(db, user) : null;
+  const board = servicesAllowed ? await withTransaction(db, async () => ({
+    quote: await pendingQuotes(db, user), ...await serviceStages(db, user)
+  })) : null;
   return {
     services: servicesAllowed ? (await servicesList(db, user, latest)).rows : [],
     notes: has(user, 'fiscal.read') ? (await lists(db, user, 'fiscal', latest)).rows : [],
-    activeServices: stages ? stages.waiting.count + stages.working.count : null,
-    board: stages ? { quote: await pendingQuotes(db, user), ...stages } : null
+    activeServices: board ? board.waiting.count + board.working.count : null,
+    board
   };
 }
 const routes = [

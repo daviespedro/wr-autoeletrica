@@ -65,6 +65,7 @@ export function useQuery<T>(path: string | null) {
     data: current?.path === path ? current.data : undefined,
     error: current?.key === key ? current.error : undefined,
     loading: Boolean(path && current?.key !== key && !(current?.path === path && current.data)),
+    refreshing: Boolean(path && current?.path === path && current.data && current.key !== key),
     reload: () => setRevision(value => value + 1)
   };
 }

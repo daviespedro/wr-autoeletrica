@@ -293,7 +293,7 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
       {can(user,'fiscal.write') && <Add to="/fiscal/novo">Anexar nota fiscal</Add>}
     </div>
     <Load {...result} retry={result.reload}>
-      {viewServices && result.data?.board && <WorkshopBoard board={result.data.board} writable={can(user,'services.write')} reload={result.reload}/>}
+      {viewServices && result.data?.board && <WorkshopBoard board={result.data.board} writable={can(user,'services.write')} refreshing={result.refreshing} reload={result.reload}/>}
       {viewFiscal && <section className="panel stack"><div className="toolbar"><h2>Notas recentes</h2><Link className="secondary" to="/fiscal">Ver notas</Link></div>
         {!result.data?.notes.length ? <Empty>Nenhuma nota arquivada.</Empty> : result.data.notes.map(row => <div className="record" key={row.id}>
           <div><strong>{fiscalTitle(row)}</strong><p>{row.clientName} · {showDate(row.date)}</p></div>
@@ -320,13 +320,15 @@ const nextStage = {
 } as const;
 type StageMove = { from: keyof typeof nextStage; id: string | number; version: number; total: number };
 
-function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; writable: boolean; reload: () => void }) {
+function WorkshopBoard({ board, writable, refreshing, reload }: { board: DashboardBoard; writable: boolean; refreshing: boolean; reload: () => void }) {
   const action = useAction();
-  const [dragged, setDragged] = useState<StageMove>();
+  const drag = useRef<StageMove | undefined>(undefined);
+  const [dropStage, setDropStage] = useState<keyof typeof nextStage | null>(null);
   const [over, setOver] = useState(false);
-  const endDrag = () => { setDragged(undefined); setOver(false); };
+  const busy = action.pending || refreshing;
+  const endDrag = () => { drag.current = undefined; setDropStage(null); setOver(false); };
   const moveCard = (move: StageMove) => {
-    if (action.pending) return;
+    if (busy) return;
     if (move.from === 'quote' && !window.confirm('Aprovar o orçamento e criar um serviço na fila? As peças e os valores ficam no orçamento. Preencha-os no serviço conforme o que for executado.')) return;
     if (move.from === 'finished' && !confirmServicePayment(move.total)) return;
     const path = move.from === 'quote' ? `quotes/${move.id}/queue` :
@@ -348,13 +350,13 @@ function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; wri
       </div>
     </div>
     <Notice error={action.error}>{action.success}</Notice>
-    <div className="stage-board">{boardColumns.map(({ stage, title, icon: Icon, empty }) => {
+    <div className="stage-board" aria-busy={busy}>{boardColumns.map(({ stage, title, icon: Icon, empty }) => {
       const { count, rows } = board[stage];
-      const canDrop = dragged && nextStage[dragged.from].target === stage;
+      const canDrop = dropStage === stage && !busy;
       return <section key={stage} className={'stage-lane stage-' + stage + (canDrop ? ' stage-drop-target' + (over ? ' stage-drop-over' : '') : '')}
         aria-labelledby={'stage-title-' + stage}
         onDragOver={event => {
-          if (!canDrop) return;
+          if (!drag.current || nextStage[drag.current.from].target !== stage || busy) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'move';
           setOver(true);
@@ -363,10 +365,11 @@ function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; wri
           if (canDrop && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setOver(false);
         }}
         onDrop={event => {
-          if (!canDrop) return;
+          const move = drag.current;
+          if (!move || nextStage[move.from].target !== stage || busy) return;
           event.preventDefault();
           endDrag();
-          moveCard(dragged);
+          moveCard(move);
         }}>
         <header className="stage-header">
           <span className="stage-icon"><Icon size={17} aria-hidden="true"/></span>
@@ -378,16 +381,17 @@ function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; wri
           const move = writable ? { from: stage, id: row.id, version: row.version, total: quote ? 0 : row.total } : undefined;
           const reference = quote ? 'Orçamento #' + row.numero : 'Serviço #' + row.id;
           const date = quote ? '' : ' · ' + (stage === 'finished' && row.completedAt ? showTime(row.completedAt) : showDate(row.date));
-          return <li key={row.id} className={move ? 'stage-card-item' : undefined} draggable={Boolean(move) && stage !== 'finished' && !action.pending}
+          return <li key={row.id} className={move ? 'stage-card-item' : undefined} draggable={Boolean(move) && stage !== 'finished' && !busy}
             onDragStart={event => {
-              if (!move || action.pending) { event.preventDefault(); return; }
+              if (!move || busy || !nextStage[move.from].target) { event.preventDefault(); return; }
               event.dataTransfer.setData('text/plain', reference);
               event.dataTransfer.effectAllowed = 'move';
-              setDragged(move);
+              drag.current = move;
+              setDropStage(nextStage[move.from].target);
             }} onDragEnd={endDrag}>
             <StageCard to={(quote ? '/orcamentos/' : '/servicos/') + row.id} customer={row.clientName}
               detail={quote ? row.modelo + ' · ' + row.placa : row.description || 'Serviço sem descrição'} reference={reference + date}/>
-            {move && <button className="stage-move" type="button" onClick={() => moveCard(move)} disabled={action.pending}
+            {move && <button className="stage-move" type="button" onClick={() => moveCard(move)} disabled={busy}
               aria-label={nextStage[move.from].label + ' · ' + reference}>
               {nextStage[move.from].label}
             </button>}
