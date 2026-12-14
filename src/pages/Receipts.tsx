@@ -81,14 +81,20 @@ function ReceiptForm({ row, service, onSaved }: { row?: Receipt; service?: Servi
     <fieldset className="form-grid" disabled={action.pending}>
       <Picker type="clients" name="clientId" label="Cliente" required error={action.error} selected={clientId && clientName ? { id: clientId, name: clientName } : null} onSelect={value => setClient(value?.id)}/>
       {client && <Picker key={client} type="services" name="serviceId" label="Serviço" client={client} error={action.error} selected={client === clientId && linkedId ? { id: linkedId, name: service?.description || 'Serviço #' + linkedId } : null}/>}
-      <Field name="date" label="Data do recebimento" type="date" required defaultValue={row?.date ?? today()} error={action.error}/>
-      <Money name="amount" label="Valor recebido" value={row?.amount} error={action.error}/>
-      <Field name="method" label="Forma de pagamento" options={[option('','Selecione'),...methods.map(value => option(value))]} defaultValue={row?.method} error={action.error}/>
+      <PaymentFields row={row} error={action.error}/>
       <Field name="description" label="Referência ou observação" multiline maxLength={600} defaultValue={row?.description} error={action.error}/>
     </fieldset>
     <FormStatus action={action}/>
     <div><button className="primary" disabled={action.pending}>Salvar rascunho</button></div>
   </form>;
+}
+function PaymentFields({ row, error, issuing }: { row?: Receipt; error?: Error; issuing?: boolean }) {
+  return <>
+    <Field name="date" label="Data do recebimento" type="date" required max={issuing ? today() : undefined} defaultValue={row?.date ?? today()} error={error}/>
+    <Money name="amount" label="Valor recebido" value={row?.amount || undefined} required={issuing} error={error}/>
+    <Field name="method" label="Forma de pagamento" required={issuing}
+      options={[option('','Selecione'),...methods.map(value => option(value))]} defaultValue={row?.method} error={error}/>
+  </>;
 }
 function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
   const action = useAction();
@@ -96,16 +102,25 @@ function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
   const draft = row.status === 'rascunho';
   const [confirm, setConfirm] = useState(false);
   const [cancel, setCancel] = useState(false);
+  const setDirty = useUnsavedForm();
   const update = async (operation: string, body: object) => {
     await write('receipts/' + row.id + '/' + operation, 'POST', { ...body, version: row.version });
+    setDirty(false);
     setCancel(false);
     reload();
   };
   return <section className="panel stack">
-    {draft && <div className="stack">
+    {draft && <form className="stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, data =>
+      update('issue', { confirmed: confirm, payment: {
+        amount: moneyValue(data.get('amount'), 'amount'), method: data.get('method'), date: data.get('date')
+      } }))}>
+      <fieldset className="form-grid" disabled={action.pending}>
+        <legend>Dados do pagamento</legend>
+        <PaymentFields row={row} error={action.error} issuing/>
+      </fieldset>
       <label className="check"><input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)}/> Confirmo que o pagamento foi recebido</label>
-      <div><button className="primary" disabled={!confirm || action.pending} onClick={() => void action.run(() => update('issue', { confirmed: confirm }))}>Emitir recibo</button></div>
-    </div>}
+      <div><button className="primary" disabled={!confirm || action.pending}>{action.pending ? 'Emitindo…' : 'Emitir recibo'}</button></div>
+    </form>}
     <div><button className="secondary danger" disabled={action.pending} onClick={() => {
       if (!draft) setCancel(value => !value);
       else if (window.confirm('Descartar este rascunho de recibo?')) void action.run(() => update('cancel', {}));

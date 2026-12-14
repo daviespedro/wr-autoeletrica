@@ -564,6 +564,20 @@ test('recibo exige confirmação, mantém segunda via e registra cancelamento se
     const discard = await ok(manager, 'receipts', 'POST', { clientId: client.id, date: day });
     const discarded = await ok(manager, 'receipts/' + discard.id + '/cancel', 'POST', { version: discard.version });
     assert.equal(discarded.snapshot, null);
+    const incomplete = await ok(manager, 'receipts', 'POST', { clientId: client.id, date: day, amount: 62000, serviceId: service.id });
+    const issue = 'receipts/' + incomplete.id + '/issue';
+    const payment = { amount: 61000, method: 'Cartão de débito', date: day };
+    const request = { version: incomplete.version, payment, confirmed: true, requestKey: randomUUID() };
+    assert.equal((await manager(issue, 'POST', { ...request, payment: { ...payment, date: '2999-01-01' } })).status, 422);
+    const unchanged = await ok(manager, 'receipts/' + incomplete.id);
+    assert.equal(unchanged.amount, 62000);
+    assert.equal(unchanged.status, 'rascunho');
+    const completed = await ok(manager, issue, 'POST', request);
+    assert.equal(completed.id, incomplete.id);
+    assert.equal(completed.amount, payment.amount);
+    assert.equal(completed.method, payment.method);
+    assert.equal(completed.snapshot.service, 'Revisão');
+    assert.deepEqual(await ok(manager, issue, 'POST', request), completed);
     await ok(manager, 'cash/unlock', 'POST', { password: pass });
     assert.equal((await ok(manager, 'cash/entries')).rows.length, 0);
   } finally { app.db.close(); }

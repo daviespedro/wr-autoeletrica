@@ -63,15 +63,18 @@ export async function receiptAction(db, user, target, action, body) {
     const time = now();
     if (action === 'issue') {
       check(row.status === 'rascunho', 'Somente rascunhos podem ser emitidos.', undefined, 409);
-      check(row.amount > 0 && methods.includes(row.method) && row.date <= today(),
-        'Salve o valor recebido, a forma de pagamento e uma data de recebimento até hoje.');
+      const payment = body.payment ?? row;
+      const amount = number(payment.amount, 'amount', { min: 1 });
+      const method = pick(payment.method, methods, 'method');
+      const day = date(payment.date);
+      check(day <= today(), 'Informe uma data de recebimento até hoje.', 'date');
       check(body.confirmed === true, 'Confirme que o pagamento foi recebido.');
       const client = (await db.prepare('SELECT name,taxId,address,phone FROM clients WHERE id=?').get(row.clientId));
       const service = row.serviceId ? (await db.prepare("SELECT description FROM services WHERE id=? AND status<>'cancelado'").get(row.serviceId)) : null;
       check(!row.serviceId || service, 'Atualize o vínculo com o serviço antes de emitir.');
       const snapshot = JSON.stringify({ company: (await company(db)), client, service: service?.description });
-      (await db.prepare("UPDATE receipts SET status='emitido',snapshot=?,issuedAt=?,issuedBy=?,updatedAt=?,version=version+1 WHERE id=?")
-        .run(snapshot, time, user.id, time, target));
+      (await db.prepare("UPDATE receipts SET status='emitido',amount=?,method=?,date=?,snapshot=?,issuedAt=?,issuedBy=?,updatedAt=?,version=version+1 WHERE id=?")
+        .run(amount, method, day, snapshot, time, user.id, time, target));
     } else {
       check(row.status !== 'cancelado', 'Este recibo já foi cancelado.', undefined, 409);
       const reason = row.status === 'rascunho' ? 'Rascunho descartado' : str(body.reason, 'reason', { required: true, max: 600 });
