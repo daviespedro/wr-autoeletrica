@@ -41,6 +41,8 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
   const row = result.data;
   const [dirty, setDirty] = useState(false);
   const writable = can(user, 'services.write');
+  const editing = writable && (!id || row?.status === 'rascunho');
+  const formKey = row ? JSON.stringify([row.clientId, row.date, row.description, row.labor, row.items]) : undefined;
   return <>
     <Heading title={id ? printable ? 'Comprovante de serviço' : 'Serviço #' + id : 'Novo serviço'}/>
     <div className="stack">
@@ -51,7 +53,7 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
       </div>
       <Load {...result} retry={result.reload}>
         {printable && row ? <Receipt row={row}/> : <>
-          {row && <div className="panel stack">
+          {row && !editing && <div className="panel stack">
             <div className="toolbar"><h2>{row.clientName}</h2><span className="muted">{serviceStage(row)} · {showDate(row.date)}</span></div>
             <p>{row.description || 'Sem descrição'}</p>
             {row.items.length > 0 && <ItemsTable items={row.items}/>}
@@ -59,7 +61,7 @@ export function ServicePage({ id, printable, user, navigate }: { id?: number; pr
             {row.cancelReason && row.canceledAt && <p className="muted">Cancelado em {showTime(row.canceledAt)}. Motivo: {row.cancelReason}</p>}
             {row.status === 'concluído' && can(user,'communication.write') && <Whatsapp client={row.clientId} event="serviço concluído" serviceId={row.id}/>}
           </div>}
-          {writable && (!id || row?.status === 'rascunho') && <ServiceForm key={row?.version} row={row} onChange={() => setDirty(true)} onSaved={saved => {
+          {editing && <ServiceForm key={formKey} row={row} onChange={() => setDirty(true)} onSaved={saved => {
             setDirty(false);
             navigate('/servicos/' + saved.id, 'Serviço salvo com sucesso.');
             if (id) result.reload();
@@ -89,7 +91,10 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
     setDirty(false);
     onSaved(saved);
   }, '')}>
-    <h2>{row ? 'Editar serviço' : 'Dados do atendimento'}</h2>
+    <div className="toolbar">
+      <h2>{row ? 'Editar serviço' : 'Dados do atendimento'}</h2>
+      {row && <span className="muted">{serviceStage(row)}</span>}
+    </div>
     <div className="form-grid">
       <Picker onSelect={markChanged} type="clients" name="clientId" label="Cliente" required error={action.error} selected={row ? { id: row.clientId, name: row.clientName } : null}/>
       <Field label="Data do atendimento" name="date" type="date" required defaultValue={row?.date ?? today()} error={action.error}/>
@@ -106,6 +111,7 @@ function ServiceForm({ row, onSaved, onChange }: { row?: Service; onChange: () =
       </div>
       <div><button type="button" className="secondary danger" onClick={() => { markChanged(); setItems(values => values.filter(value => value.key !== entry.key)); }}>Remover peça</button></div>
     </div>)}
+    {row && <div><strong>Total registrado {currency(row.total)}</strong></div>}
     <FormStatus action={action}/>
     <div><button className="primary" disabled={action.pending}>{action.pending ? 'Salvando…' : row?.started_at ? 'Salvar serviço' : 'Salvar rascunho'}</button></div>
   </form>;

@@ -174,10 +174,13 @@ test('painel separa orçamentos, fila, manutenção e serviços finalizados', as
     await ok(manager,'services/' + queued.id + '/cancel','POST',{version:draft.version,discard:true});
     const started = await ok(manager,'services/'+service.id+'/start','POST',{version:service.version});
     assert.ok(started.started_at);
+    assert.equal(started.id,service.id);
+    assert.equal(started.total,service.total);
     assert.equal((await manager('services/'+service.id+'/start','POST',{version:service.version})).status,409);
     assert.equal((await manager('services/'+service.id+'/cancel','POST',{version:started.version,discard:true})).status,422);
     const current = (await ok(manager,'dashboard')).board;
     assert.equal(current.waiting.count,0);
+    assert.equal(current.working.count,1);
     assert.equal(current.working.rows[0].id,service.id);
     assert.equal((await ok(manager,'services?stage=working')).rows[0].id,service.id);
     const finished = await ok(manager,'services/'+service.id+'/complete','POST',{version:started.version});
