@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { Printer } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { can, useQuery, useReplayableWrite } from '../lib/api';
 import { useUnsavedForm } from '../lib/unsaved';
 import type { Page, Receipt, Service, SessionUser } from '../lib/api';
-import { currency, documentLabel } from '../lib/format';
+import { currency, documentLabel, phoneLabel } from '../lib/format';
 import { Add, Empty, Field, FormStatus, Heading, Link, Load, Money, Pager, Picker, SearchBar, moneyValue, option, showDate, today, useAction, useList } from '../components/ui';
-import { DocumentDetails, DocumentTotals, PrintButton, PrintDocument } from '../components/PrintDocument';
+import { PrintButton, PrintDocument } from '../components/PrintDocument';
 
 const statuses = ['rascunho','emitido','cancelado'];
 const methods = ['Pix','Dinheiro','Cartão de crédito','Cartão de débito','Transferência','Outro'];
@@ -43,23 +43,26 @@ export function ReceiptPage({ id, serviceId, mode, user, navigate }: { id?: numb
   return <><Heading title={id ? 'Recibo de pagamento #' + id : 'Novo recibo de pagamento'}/><div className="stack">
     <div className="actions no-print">
       <Link className="secondary" to={id && mode ? base : serviceId ? '/servicos/' + serviceId : '/recibos'}>Voltar</Link>
-      {row && !mode && <>{row.snapshot && <Link className="secondary" to={base + '/imprimir'}><Printer size={16}/>Imprimir ou salvar PDF</Link>}
+      {row && !mode && <>{row.snapshot && <Link className="primary" to={base + '/imprimir'}><FileText size={16} aria-hidden="true"/>Ver recibo</Link>}
+        {row.snapshot && row.serviceId && <Link className="secondary" to={'/servicos/' + row.serviceId}>Ver serviço #{row.serviceId}</Link>}
         {row.status === 'rascunho' && writable && <Link className="secondary" to={base + '/editar'}>Editar rascunho</Link>}</>}
+      {printable && row?.snapshot && <PrintButton/>}
     </div>
     <Load {...result} retry={result.reload}>
       {!id || (mode === 'editar' && row?.status === 'rascunho') ?
         <Load {...service} retry={service.reload}><ReceiptForm row={row} service={service.data} onSaved={saved => navigate('/recibos/' + saved.id, 'Rascunho do recibo salvo com sucesso.')}/></Load> :
-        row && (printable ? <ReceiptPrint row={row}/> : <>
-          <section className="panel stack">
-            <div className="toolbar"><h2>{row.snapshot?.client.name ?? row.clientName}</h2><strong>{row.status}</strong></div>
+        row && <>
+          {mode === 'editar' && <p>Somente rascunhos podem ser editados.</p>}
+          {row.snapshot ? <ReceiptDocument row={row} snapshot={row.snapshot}/> : printable ?
+            <Empty>O recibo fica disponível para impressão após a emissão.</Empty> : <section className="panel stack">
+            <div className="toolbar"><h2>{row.clientName}</h2><strong>{row.status}</strong></div>
             <p>{showDate(row.date)} · {currency(row.amount)}{row.method && ' · ' + row.method}</p>
             {row.serviceId && <Link className="secondary" to={'/servicos/' + row.serviceId}>Ver serviço #{row.serviceId}</Link>}
             {row.description && <p>{row.description}</p>}
             {row.cancelReason && <p>Motivo do cancelamento: {row.cancelReason}</p>}
-            {mode === 'editar' && <p>Somente rascunhos podem ser editados.</p>}
-          </section>
+          </section>}
           {writable && !mode && row.status !== 'cancelado' && <ReceiptActions key={row.version} row={row} reload={result.reload}/>}
-        </>)}
+        </>}
     </Load>
   </div></>;
 }
@@ -109,7 +112,7 @@ function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
     setCancel(false);
     reload();
   };
-  return <section className="panel stack">
+  return <section className="panel stack no-print">
     {draft && <form className="stack" onChange={() => setDirty(true)} onSubmit={event => action.submit(event, data =>
       update('issue', { confirmed: confirm, payment: {
         amount: moneyValue(data.get('amount'), 'amount'), method: data.get('method'), date: data.get('date')
@@ -132,19 +135,31 @@ function ReceiptActions({ row, reload }: { row: Receipt; reload: () => void }) {
     <FormStatus action={action}/>
   </section>;
 }
-function ReceiptPrint({ row }: { row: Receipt }) {
-  if (!row.snapshot) return <Empty>O recibo fica disponível para impressão após a emissão.</Empty>;
-  const { company, client, service } = row.snapshot;
-  return <><div className="no-print"><PrintButton/></div>
-    <PrintDocument company={company} title="Recibo de pagamento" reference={'Recibo #' + row.id} date={'Recebido em ' + showDate(row.date)}>
-      {row.status === 'cancelado' && <p className="document-status"><strong>Recibo cancelado</strong>{row.cancelReason && ' · ' + row.cancelReason}</p>}
-      <DocumentDetails fields={[
-        { label:'Cliente', value:<><strong>{client.name}</strong><br/>{[documentLabel(client.taxId), client.phone, client.address].filter(Boolean).join(' · ')}</> },
-        { label:'Forma de pagamento', value:row.method },
-        ...(row.serviceId ? [{ label:'Serviço #' + row.serviceId, value:service || 'Serviço vinculado' }] : [])
-      ]}/>
-      {row.description && <section className="document-section"><h3>Referência do pagamento</h3><p>{row.description}</p></section>}
-      <DocumentTotals label={row.status === 'cancelado' ? 'Valor do recibo cancelado' : 'Valor recebido'} value={currency(row.amount)}/>
-    </PrintDocument>
-  </>;
+function ReceiptDocument({ row, snapshot }: { row: Receipt; snapshot: NonNullable<Receipt['snapshot']> }) {
+  const { company, client, service } = snapshot;
+  const canceled = row.status === 'cancelado';
+  return <PrintDocument className="payment-receipt" company={company} title="Recibo de pagamento"
+    reference={'Nº ' + row.id} date={'Recebido em ' + showDate(row.date)}>
+    {canceled && <section className="receipt-canceled">
+      <h3>Recibo cancelado</h3>
+      {row.cancelReason && <p>{row.cancelReason}</p>}
+    </section>}
+    <dl className="receipt-payment">
+      <div><dt>{canceled ? 'Valor original' : 'Valor recebido'}</dt><dd className="receipt-amount">{currency(row.amount)}</dd></div>
+      <div><dt>Forma de pagamento</dt><dd>{row.method}</dd></div>
+    </dl>
+    <section className="receipt-payer">
+      <h3>Recebido de</h3>
+      <strong>{client.name}</strong>
+      {client.taxId && <p>{client.taxId.length === 11 ? 'CPF ' : 'CNPJ '}{documentLabel(client.taxId)}</p>}
+      {client.phone && <p>{phoneLabel(client.phone)}</p>}
+      {client.address && <p>{client.address}</p>}
+    </section>
+    {(row.serviceId || row.description) && <section className="document-section receipt-reference">
+      <h3>Referência do pagamento</h3>
+      {row.serviceId && <p><strong>Serviço #{row.serviceId}</strong>{service && ' · ' + service}</p>}
+      {row.description && <p>{row.description}</p>}
+    </section>}
+    {!canceled && <footer className="receipt-signature"><span>Assinatura do responsável</span></footer>}
+  </PrintDocument>;
 }

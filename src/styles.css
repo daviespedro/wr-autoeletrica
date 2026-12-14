@@ -242,6 +242,25 @@ h3 { font-size: 17px; font-weight: 700; }
   font-weight: 700;
 }
 .document-footer { border-top: 1px solid var(--line); padding-top: 8px; font-size: .85em; }
+.payment-receipt { max-width: 760px; border-top-width: 4px; }
+.payment-receipt .document-title { align-items: baseline; margin-top: 26px; border-bottom: 0; padding-block: 16px 0; }
+.payment-receipt .document-title h2 { font-size: clamp(1.6rem, 4vw, 2.35rem); }
+.receipt-payment {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 26px;
+  border: 1px solid #ead5da; border-inline-start: 4px solid var(--accent);
+  background: #faf5f6; padding: 14px clamp(12px, 3vw, 20px); border-radius: 6px;
+  print-color-adjust: exact;
+}
+.receipt-payment > div:first-child { flex: 2 1 195px; }
+.receipt-payment > div:last-child { flex: 1 1 145px; }
+.receipt-payment dt, .receipt-payer h3, .receipt-reference h3 { color: var(--muted); font-size: .9em; font-weight: 600; }
+.receipt-payment dd { font-size: 1.12em; font-weight: 700; }
+.receipt-payment .receipt-amount { color: var(--accent); font: 700 clamp(1.6rem, 4.5vw, 2.4rem)/1.15 'Chakra Petch', sans-serif; font-variant-numeric: tabular-nums; }
+.receipt-payer > strong { display: block; margin-block: 4px 2px; font-size: 1.2em; }
+.receipt-reference { border-top: 1px solid var(--line); padding-top: 12px; }
+.receipt-reference p + p { margin-top: 6px; }
+.receipt-canceled { padding: 10px 12px; border: 2px solid var(--accent); border-radius: 5px; color: var(--accent); }
+.receipt-signature { width: min(100%, 290px); border-top: 1px solid var(--muted); margin: 42px auto 0; padding-top: 6px; color: var(--muted); text-align: center; font-size: .85em; }
 .document-print-only { display: none; }
 .skip-link { position: fixed; z-index: 100; left: 16px; top: -100px; background: #df1833; border-radius: 8px; padding: 10px; }
 .skip-link:focus { top: 12px; }
@@ -332,4 +351,9 @@ h3 { font-size: 17px; font-weight: 700; }
   .document .table-scroll { overflow: visible; }
   .document-brand, .document-title, .document-details, .document-totals, .document-status, .document tr { break-inside: avoid; }
   .document h3 { break-after: avoid; }
+  .payment-receipt { max-width: none; }
+  .payment-receipt .document-title { margin-top: 6mm; padding-top: 4mm; }
+  .payment-receipt .document-title h2 { font-size: 24pt; }
+  .receipt-payment, .receipt-payer, .receipt-signature, .receipt-canceled { break-inside: avoid; }
+  .receipt-signature { margin-top: 12mm; }
 }
