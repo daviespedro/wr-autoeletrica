@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { allow, has } from './auth.mjs';
-import { audit, now } from './db.mjs';
+import { audit, now, today } from './db.mjs';
 import { bucketName } from './supabase.mjs';
 import { withUploads } from './document-storage.mjs';
 import { files, insertFile } from './fiscal.mjs';
 import { withTransaction } from './persistence.mjs';
 import { replayableWrite } from './request-replay.mjs';
-import { activeEntity } from './workshop.mjs';
+import { activeEntity, insertServiceDraft } from './workshop.mjs';
 import { check, found, id, number, page, pick, search, str, version } from './validation.mjs';
 
 const statuses = {
@@ -18,6 +18,8 @@ const statuses = {
 };
 const quoteSelect = `SELECT o.*, c.name AS clientName, v.placa, v.modelo FROM orcamentos o
   JOIN clients c ON c.id=o.cliente_id JOIN veiculos v ON v.id=o.veiculo_id`;
+const pendingQuote = `o.status NOT IN ('cancelado','concluido') AND
+  coalesce(o.resultado, CASE WHEN o.status='aprovado' THEN 'aprovado' ELSE 'pendente' END)='pendente'`;
 
 export async function listVehicles(db, user, query) {
   allow(user, 'services.read');
@@ -67,11 +69,32 @@ function permitQuotes(user) {
 }
 export async function pendingQuotes(db, user) {
   allow(user, 'services.read');
-  const filter = `o.status NOT IN ('cancelado','concluido') AND
-    coalesce(o.resultado, CASE WHEN o.status='aprovado' THEN 'aprovado' ELSE 'pendente' END)='pendente'`;
-  const { count } = await db.prepare('SELECT count(*) AS count FROM orcamentos o WHERE ' + filter).get();
-  const rows = await db.prepare(quoteSelect + ' WHERE ' + filter + ' ORDER BY o.updated_at DESC,o.numero DESC LIMIT 5').all();
+  const { count } = await db.prepare('SELECT count(*) AS count FROM orcamentos o WHERE ' + pendingQuote).get();
+  const rows = await db.prepare(quoteSelect + ' WHERE ' + pendingQuote + ' ORDER BY o.updated_at DESC,o.numero DESC LIMIT 5').all();
   return { count, rows };
+}
+export async function queueQuote(db, user, quoteId, body) {
+  allow(user, 'services.write');
+  return withTransaction(db, async () => {
+    const quote = found(await db.prepare(quoteSelect + ' WHERE o.id=?').get(quoteId));
+    version(quote, body.version);
+    check(await db.prepare('SELECT id FROM orcamentos o WHERE o.id=? AND ' + pendingQuote).get(quoteId),
+      'Só um orçamento pendente pode entrar na fila.', undefined, 409);
+    check(await db.prepare('SELECT id FROM orcamento_itens WHERE orcamento_id=? LIMIT 1').get(quoteId),
+      'Inclua ao menos um item no orçamento antes de colocá-lo na fila.', 'items');
+    await activeEntity(db, 'clients', quote.cliente_id, 'cliente_id');
+    const reference = `Orçamento #${quote.numero} · ${quote.modelo} · ${quote.placa}`;
+    const description = [reference, quote.descricao_problema].filter(Boolean).join('\n').slice(0, 3000).trimEnd();
+    const time = now();
+    const serviceId = await insertServiceDraft(db, user, {
+      clientId: quote.cliente_id, serviceDate: today(), description, labor: 0, total: 0, time
+    });
+    await db.prepare(`UPDATE orcamentos SET status='concluido',resultado='aprovado',updated_by=?,updated_at=?,version=version+1 WHERE id=?`)
+      .run(user.id, time, quoteId);
+    await audit(db, user.id, 'quotes.queue', quoteId);
+    await audit(db, user.id, 'services.save', serviceId);
+    return { id: serviceId };
+  });
 }
 export async function listQuotes(db, user, query) {
   permitQuotes(user);

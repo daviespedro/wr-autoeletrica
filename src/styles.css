@@ -105,6 +105,14 @@ td a:not(.secondary) { color: #ff9aa7; text-decoration: underline; text-underlin
 .stage-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .stage-card { display: grid; gap: 5px; padding: 11px; border: 1px solid #2a2a30; border-radius: 11px; background: #17171b; overflow-wrap: anywhere; }
 .stage-card:hover { background: #202024; border-color: color-mix(in srgb,var(--stage-color) 50%,#2a2a30); }
+.stage-card-item { border: 1px solid #2a2a30; border-radius: 11px; background: #17171b; }
+.stage-card-item[draggable="true"] { cursor: grab; }
+.stage-card-item .stage-card { border: 0; background: transparent; border-radius: 10px 10px 0 0; }
+.stage-card-item .stage-card:hover { background: #202024; }
+.stage-move { width: 100%; min-height: 44px; padding: 6px 11px; border-top: 1px solid #2a2a30; border-radius: 0 0 10px 10px; color: var(--stage-color); text-align: left; font-size: 14px; font-weight: 700; }
+.stage-move:hover { background: #202024; }
+.stage-drop-target { border-style: dashed; border-color: var(--stage-color); }
+.stage-drop-over { background: color-mix(in srgb,var(--stage-color) 12%,#101012); }
 .stage-card strong { font-size: 16px; line-height: 1.25; }
 .stage-reference { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; color: var(--stage-color); font-size: 12px; font-weight: 600; }
 .stage-reference svg { flex: none; }

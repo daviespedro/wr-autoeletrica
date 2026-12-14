@@ -243,6 +243,10 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
         assert.equal((await documentBytes(restored,row)).toString('base64'),largeFiles[i].data);
       }
     } finally { await isolated.close(); }
+    const pending = await staff('quotes','POST',quote);
+    const service = await staff('quotes/' + pending.id + '/queue','POST',{version:1});
+    assert.equal((await staff('quotes/' + pending.id)).resultado,'aprovado');
+    assert.ok((await staff('dashboard')).board.waiting.rows.some(row=>row.id === service.id));
   } finally {
     sqlite.close();
     await raw.close();

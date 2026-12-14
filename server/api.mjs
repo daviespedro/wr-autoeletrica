@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import attachmentRequest from '../shared/attachment-request.json' with { type: 'json' };
-import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, pendingQuotes, saveQuote, saveVehicle } from './quotes.mjs';
+import { addQuoteDocuments, deleteQuoteDocument, getQuote, getVehicle, listQuotes, listVehicles, pendingQuotes, queueQuote, saveQuote, saveVehicle } from './quotes.mjs';
 import { exportBackup, streamBackup } from './backup.mjs';
 import { permissionLabels, allow, has, currentUser, publicUser, login, loginSupabase, logout, unlock, acceptInvite, changePassword, usersList, writeUser, resetUser } from './auth.mjs';
 import { audit, now } from './db.mjs';
@@ -104,6 +104,7 @@ const routes = [
   route('GET', /^quotes$/, async ({ db, user, query }) => success(await listQuotes(db, user, query))),
   route('GET', /^quotes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/, async ({ db, user, params }) => success(await getQuote(db, user, params[1]))),
   route('POST', /^quotes$/, async ({ db, user, body }) => success(await saveQuote(db, user, null, body))),
+  route('POST', /^quotes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/queue$/, async ({ db, user, params, body }) => success(await queueQuote(db, user, params[1], body))),
   route('PUT', /^quotes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/, async ({ db, user, params, body }) => success(await saveQuote(db, user, params[1], body))),
   route('DELETE', /^quotes\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/documents\/(\d+)$/, async ({ db, user, params }) =>
     success(await deleteQuoteDocument(db, user, params[1], id(params[2], 'id')))),

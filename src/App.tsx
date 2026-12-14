@@ -278,7 +278,7 @@ function Route({ path, user, company, navigate, refresh, setCash }: {
   return missing;
 }
 type DashboardLane<T> = { count: number; rows: T[] };
-type DashboardQuote = { id: string; numero: number; clientName: string; placa: string; modelo: string };
+type DashboardQuote = { id: string; numero: number; clientName: string; placa: string; modelo: string; version: number };
 type DashboardBoard = Record<'waiting' | 'working' | 'finished', DashboardLane<Service>> & { quote: DashboardLane<DashboardQuote> };
 
 function Dashboard({ user, company }: { user: SessionUser; company: string }) {
@@ -293,7 +293,7 @@ function Dashboard({ user, company }: { user: SessionUser; company: string }) {
       {can(user,'fiscal.write') && <Add to="/fiscal/novo">Anexar nota fiscal</Add>}
     </div>
     <Load {...result} retry={result.reload}>
-      {viewServices && result.data?.board && <WorkshopBoard board={result.data.board}/>}
+      {viewServices && result.data?.board && <WorkshopBoard board={result.data.board} writable={can(user,'services.write')} reload={result.reload}/>}
       {viewFiscal && <section className="panel stack"><div className="toolbar"><h2>Notas recentes</h2><Link className="secondary" to="/fiscal">Ver notas</Link></div>
         {!result.data?.notes.length ? <Empty>Nenhuma nota arquivada.</Empty> : result.data.notes.map(row => <div className="record" key={row.id}>
           <div><strong>{fiscalTitle(row)}</strong><p>{row.clientName} · {showDate(row.date)}</p></div>
@@ -312,7 +312,31 @@ const boardColumns = [
   { stage:'finished', title:'Finalizados', icon:CircleCheck, empty:'Nenhum serviço finalizado.' }
 ] as const;
 
-function WorkshopBoard({ board }: { board: DashboardBoard }) {
+const nextStage = {
+  quote: { target: 'waiting', label: 'Colocar na fila', success: 'Serviço criado na fila.' },
+  waiting: { target: 'working', label: 'Iniciar manutenção', success: 'Serviço em manutenção.' },
+  working: { target: 'finished', label: 'Concluir serviço', success: 'Serviço finalizado.' }
+} as const;
+type StageMove = { from: keyof typeof nextStage; id: string | number; version: number };
+
+function WorkshopBoard({ board, writable, reload }: { board: DashboardBoard; writable: boolean; reload: () => void }) {
+  const action = useAction();
+  const [dragged, setDragged] = useState<StageMove>();
+  const [over, setOver] = useState(false);
+  const endDrag = () => { setDragged(undefined); setOver(false); };
+  const moveCard = (move: StageMove) => {
+    if (action.pending) return;
+    if (move.from === 'quote' && !window.confirm('Aprovar o orçamento e criar um serviço na fila? As peças e os valores ficam no orçamento. Preencha-os no serviço conforme o que for executado.')) return;
+    const path = move.from === 'quote' ? `quotes/${move.id}/queue` :
+      `services/${move.id}/${move.from === 'waiting' ? 'start' : 'complete'}`;
+    void action.run(async () => {
+      try {
+        await api(path, 'POST', { version: move.version });
+      } finally {
+        reload();
+      }
+    }, nextStage[move.from].success);
+  };
   return <section className="stack" aria-labelledby="workshop-board-title">
     <div className="toolbar">
       <h2 id="workshop-board-title">Etapas da oficina</h2>
@@ -321,21 +345,52 @@ function WorkshopBoard({ board }: { board: DashboardBoard }) {
         <Link className="secondary" to="/servicos">Ver serviços</Link>
       </div>
     </div>
+    <Notice error={action.error}>{action.success}</Notice>
     <div className="stage-board">{boardColumns.map(({ stage, title, icon: Icon, empty }) => {
       const { count, rows } = board[stage];
-      return <section key={stage} className={'stage-lane stage-' + stage} aria-labelledby={'stage-title-' + stage}>
+      const canDrop = dragged && nextStage[dragged.from].target === stage;
+      return <section key={stage} className={'stage-lane stage-' + stage + (canDrop ? ' stage-drop-target' + (over ? ' stage-drop-over' : '') : '')}
+        aria-labelledby={'stage-title-' + stage}
+        onDragOver={event => {
+          if (!canDrop) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setOver(true);
+        }}
+        onDragLeave={event => {
+          if (canDrop && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setOver(false);
+        }}
+        onDrop={event => {
+          if (!canDrop) return;
+          event.preventDefault();
+          endDrag();
+          moveCard(dragged);
+        }}>
         <header className="stage-header">
           <span className="stage-icon"><Icon size={17} aria-hidden="true"/></span>
           <h3 id={'stage-title-' + stage}>{title}</h3>
           <span className="stage-count" aria-label={count + ' registros'}>{count}</span>
         </header>
-        {rows.length ? <ul className="stage-list">{rows.map(row => 'numero' in row
-          ? <li key={row.id}><StageCard to={'/orcamentos/' + row.id} customer={row.clientName}
-              detail={row.modelo + ' · ' + row.placa} reference={'Orçamento #' + row.numero}/></li>
-          : <li key={row.id}><StageCard to={'/servicos/' + row.id} customer={row.clientName}
-              detail={row.description || 'Serviço sem descrição'}
-              reference={'Serviço #' + row.id + ' · ' + (stage === 'finished' && row.completedAt ? showTime(row.completedAt) : showDate(row.date))}/></li>
-        )}</ul> : <p className="stage-empty">{empty}</p>}
+        {rows.length ? <ul className="stage-list">{rows.map(row => {
+          const quote = 'numero' in row;
+          const move = writable && stage !== 'finished' ? { from: stage, id: row.id, version: row.version } : undefined;
+          const reference = quote ? 'Orçamento #' + row.numero : 'Serviço #' + row.id;
+          const date = quote ? '' : ' · ' + (stage === 'finished' && row.completedAt ? showTime(row.completedAt) : showDate(row.date));
+          return <li key={row.id} className={move ? 'stage-card-item' : undefined} draggable={Boolean(move) && !action.pending}
+            onDragStart={event => {
+              if (!move || action.pending) { event.preventDefault(); return; }
+              event.dataTransfer.setData('text/plain', reference);
+              event.dataTransfer.effectAllowed = 'move';
+              setDragged(move);
+            }} onDragEnd={endDrag}>
+            <StageCard to={(quote ? '/orcamentos/' : '/servicos/') + row.id} customer={row.clientName}
+              detail={quote ? row.modelo + ' · ' + row.placa : row.description || 'Serviço sem descrição'} reference={reference + date}/>
+            {move && <button className="stage-move" type="button" onClick={() => moveCard(move)} disabled={action.pending}
+              aria-label={nextStage[move.from].label + ' · ' + reference}>
+              {nextStage[move.from].label}
+            </button>}
+          </li>;
+        })}</ul> : <p className="stage-empty">{empty}</p>}
         {count > rows.length && <p className="stage-more">Exibindo {rows.length} de {count}</p>}
       </section>;
     })}</div>
@@ -343,9 +398,9 @@ function WorkshopBoard({ board }: { board: DashboardBoard }) {
 }
 
 function StageCard({ to, customer, detail, reference }: { to: string; customer: string; detail: string; reference: string }) {
-  return <Link className="stage-card" to={to}>
+  return <a className="stage-card" href={to} data-nav draggable={false}>
     <span className="stage-reference">{reference}<ArrowUpRight size={15} aria-hidden="true"/></span>
     <strong>{customer}</strong>
     <span className="stage-detail">{detail}</span>
-  </Link>;
+  </a>;
 }

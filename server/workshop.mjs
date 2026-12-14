@@ -174,6 +174,11 @@ export async function getService(db, user, target) {
   allow(user, 'services.read');
   return await readService(db, target);
 }
+export async function insertServiceDraft(db, user, { clientId, serviceDate, description, labor, total, time }) {
+  const inserted = await db.prepare(`INSERT INTO services(clientId,date,description,labor,total,createdAt,updatedAt,actor) VALUES (?,?,?,?,?,?,?,?)`)
+    .run(clientId, serviceDate, description, labor, total, time, time, user.id);
+  return Number(inserted.lastInsertRowid);
+}
 export async function saveService(db, user, body, target) {
   allow(user, 'services.write');
   const clientId = id(body.clientId, 'clientId', true);
@@ -205,8 +210,7 @@ export async function saveService(db, user, body, target) {
         .run(clientId, serviceDate, description, labor, total, time, user.id, target));
       (await db.prepare('DELETE FROM service_items WHERE serviceId=?').run(target));
     } else {
-      target = Number((await db.prepare(`INSERT INTO services(clientId,date,description,labor,total,createdAt,updatedAt,actor) VALUES (?,?,?,?,?,?,?,?)`)
-        .run(clientId, serviceDate, description, labor, total, time, time, user.id)).lastInsertRowid);
+      target = await insertServiceDraft(db, user, { clientId, serviceDate, description, labor, total, time });
     }
     const insert = db.prepare('INSERT INTO service_items(serviceId,partId,code,name,quantity,unitPrice) VALUES (?,?,?,?,?,?)');
     for (const item of items) (await insert.run(target, item.partId, item.code, item.name, item.quantity, item.unitPrice));
