@@ -414,7 +414,7 @@ test('backup por CLI resolve banco e anexos após restauração em arquivo novo'
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('administração delegada não permite assumir conta mais privilegiada', async () => {
+test('somente o gestor pode adicionar usuários, editar acessos ou redefinir convites', async () => {
   const app = setup();
   try {
     const { manager } = await users(app);
@@ -423,8 +423,11 @@ test('administração delegada não permite assumir conta mais privilegiada', as
     const fiscal = (await ok(manager,'users?q=fiscal')).rows[0];
     assert.equal((await delegate('users/' + fiscal.id + '/reset','POST')).status,403);
     assert.equal((await delegate('users/' + fiscal.id,'PUT',{ ...fiscal, active:true, permissions:[] })).status,403);
-    const operator = await ok(delegate,'users','POST',{ name:'Consulta', username:'consulta', permissions:['clients.read'] });
-    assert.ok((await ok(delegate,'users/' + operator.id + '/reset','POST')).token);
+    const request = { name:'Consulta', username:'consulta', permissions:['clients.read'] };
+    assert.equal((await delegate('users','POST',request)).status,403);
+    const operator = await ok(manager,'users','POST',request);
+    assert.equal((await delegate('users/' + operator.id + '/reset','POST')).status,403);
+    assert.ok((await ok(manager,'users/' + operator.id + '/reset','POST')).token);
   } finally { app.db.close(); }
 });
 

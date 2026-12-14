@@ -47,6 +47,7 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
   const raw = await makePostgres();
   const authIds = { owner: randomUUID(), fiscal: randomUUID() };
   const objects = new Map();
+  const onlineAccounts = new Map();
   const password = randomUUID();
   const cloud = {
     authClient: () => ({ auth: {
@@ -54,7 +55,27 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
       signInWithPassword: async login => ({ data:{user:login.password === password && login.email === 'gestor@example.test' ? {id:authIds.owner}:null} }),
       signOut: async ({ scope }) => { assert.equal(scope, 'local'); }
     }}),
-    admin: { storage: { from: () => ({
+    admin: { auth: { admin: {
+      async createUser({ email }) {
+        if (onlineAccounts.has(email)) return { error:{ code:'email_exists' } };
+        const user = { id:randomUUID(), email };
+        await raw.query('INSERT INTO auth.users(id) VALUES ($1)',[user.id]);
+        onlineAccounts.set(email,user);
+        return { data:{user} };
+      },
+      async generateLink({ type, email }) {
+        assert.equal(type,'invite');
+        if (email === 'falha@example.test') return { error:new Error('Falha simulada') };
+        return { data:{ user:onlineAccounts.get(email), properties:{ verification_type:'invite', hashed_token:randomUUID() } } };
+      },
+      async getUserById(id) { return { data:{ user:[...onlineAccounts.values()].find(user=>user.id===id) } }; },
+      async deleteUser(id) {
+        const user = [...onlineAccounts.values()].find(user=>user.id===id);
+        onlineAccounts.delete(user.email);
+        await raw.query('DELETE FROM auth.users WHERE id=$1',[id]);
+        return { error:null };
+      }
+    }}, storage: { from: () => ({
       async upload(key, bytes) { objects.set(key, Buffer.from(bytes)); return { error:null }; },
       async remove(paths) { for (const path of paths) objects.delete(path); return { error:null }; },
       async createSignedUrl(path, ttl) {
@@ -254,6 +275,20 @@ test('PostgreSQL idempotente, autenticação, orçamentos e cópia de anexos com
     await staff(servicePath + '/close','POST',{version:finalized.version,confirmed:true});
     assert.equal((await staff('cash/entries')).rows.find(row=>row.serviceId === service.id).amount,62000);
     assert.ok((await staff('services?stage=closed')).rows.some(row=>row.id === service.id));
+    const profile = { name:'Nova pessoa', username:'operador-online', email:'Operador@example.test', permissions:['clients.read'] };
+    assert.equal((await call('users','POST',profile,mavi.cookie)).status,403);
+    assert.equal((await call('users','POST',{...profile,email:'falha@example.test'},manager.cookie)).status,502);
+    assert.equal(onlineAccounts.size,0);
+    assert.equal((await staff('users?q=operador-online')).rows.length,0);
+    const createdUser = await staff('users','POST',profile);
+    assert.ok(createdUser.token);
+    const linked = await db.prepare('SELECT authId,email FROM users WHERE id=?').get(createdUser.id);
+    assert.equal(linked.authId,onlineAccounts.get('operador@example.test').id);
+    assert.equal((await call('users','POST',{...profile,username:'outra-pessoa'},manager.cookie)).status,409);
+    const reissued = await staff('users/' + createdUser.id + '/reset','POST',{});
+    assert.notEqual(reissued.token,createdUser.token);
+    onlineAccounts.get(linked.email).email_confirmed_at = now();
+    assert.equal((await call('users/' + createdUser.id + '/reset','POST',{},manager.cookie)).status,409);
   } finally {
     sqlite.close();
     await raw.close();

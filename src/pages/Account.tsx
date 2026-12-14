@@ -86,19 +86,23 @@ export function Password({ onSave }: { onSave: () => void }) {
   </>;
 }
 type UserRecord = { id: number; username: string; name: string; active: number; owner: number; version: number; permissions: string[] };
+function userStatus(row: UserRecord) {
+  if (row.username === 'daviespedro') return row.active ? 'Desenvolvedor' : 'Desenvolvedor · Desativado';
+  return (row.active ? 'Ativo' : 'Desativado') + (row.owner ? ' · Gestor' : '');
+}
 export function Users({ user, refreshSession }: { user: SessionUser; refreshSession: () => void }) {
   const list = useList();
   const result = useQuery<{ rows: UserRecord[]; labels: Record<string,string>; more: boolean }>('users?' + list.query);
   const [selected, setSelected] = useState<number | 'new'>();
   const [invite, setInvite] = useState('');
   const [success, setSuccess] = useState('');
-  const writable = can(user, 'users.write');
+  const writable = user.owner && can(user, 'users.write');
   const current = result.data?.rows.find(row => row.id === selected);
   return <><Heading title="Usuários"/><div className="stack">
     <Notice>{success}</Notice>
-    {writable && !user.cloud && <div><button className="primary" onClick={() => { setSuccess(''); setInvite(''); setSelected('new'); }}><UserPlus size={17}/>Criar usuário</button></div>}
+    {writable && <div><button className="primary" onClick={() => { setSuccess(''); setInvite(''); setSelected('new'); }}><UserPlus size={17}/>Adicionar usuário</button></div>}
     {invite && <section className="panel stack">
-      <h2>Convite individual</h2><p className="muted">Compartilhe por um canal privado. O link expira em 24 horas e pode ser usado uma vez.</p>
+      <h2>Convite individual</h2><p className="muted">Compartilhe pelo privado. O link é temporário e pode ser usado uma vez.</p>
       <Field label="Link do convite" value={invite} readOnly onFocus={event => event.target.select()}/>
       <div><button className="secondary" onClick={() => setInvite('')}>Ocultar convite</button></div>
     </section>}
@@ -112,7 +116,7 @@ export function Users({ user, refreshSession }: { user: SessionUser; refreshSess
         }}/>}
       <section className="panel stack"><h2>Contas internas</h2><SearchBar onSubmit={list.apply} placeholder="Nome ou usuário"/>
         {!result.data?.rows.length ? <Empty/> : result.data.rows.map(row => <div className="record" key={row.id}>
-          <div><strong>{row.name}</strong><p>{row.username} · {row.active ? 'Ativo' : 'Desativado'}{row.owner ? ' · Gestor' : ''}</p></div>
+          <div><strong>{row.name}</strong><p>{row.username} · {userStatus(row)}</p></div>
           {writable && <button className="secondary" onClick={() => { setSuccess(''); setInvite(''); setSelected(row.id); }}>Editar acesso</button>}
         </div>)}
         <Pager page={list.page} setPage={list.setPage} more={result.data?.more}/>
@@ -125,7 +129,7 @@ function UserForm({ selected, labels, onClose, onSave, currentUserId, cloud }: {
   const action = useAction();
   return <form className="panel stack" onSubmit={event => action.submit(event, async data => {
     const reply = await api<{ id: number; token?: string }>(selected ? 'users/' + selected.id : 'users', selected ? 'PUT' : 'POST',
-      { username: data.get('username'), name: data.get('name'), active: selected ? Boolean(selected.active) : true,
+      { username: data.get('username'), name: data.get('name'), email: data.get('email'), active: selected ? Boolean(selected.active) : true,
         permissions: data.getAll('permissions'), version: selected?.version });
     onSave(reply.token, reply.id, 'Usuário salvo com sucesso.');
   })}>
@@ -133,11 +137,12 @@ function UserForm({ selected, labels, onClose, onSave, currentUserId, cloud }: {
     <fieldset className="form-grid" disabled={action.pending}>
       <Field label="Nome" name="name" defaultValue={selected?.name} required maxLength={120} error={action.error}/>
       <Field label="Usuário" name="username" defaultValue={selected?.username} required maxLength={40} error={action.error}/>
-      {selected && <Field label="Situação" value={selected.active ? 'Ativo' : 'Desativado'} readOnly/>}
+      {!selected && cloud && <Field label="E-mail" name="email" type="email" required maxLength={254} error={action.error}/>}
+      {selected && <Field label="Situação" value={userStatus(selected)} readOnly/>}
     </fieldset>
     <fieldset className="stack" disabled={action.pending}>
       <legend>Permissões individuais</legend>
-      <div className="checks">{Object.entries(labels).map(([code,label]) => <label key={code}>
+      <div className="checks">{Object.entries(labels).filter(([code]) => selected?.owner || !['users.write','cash.write'].includes(code)).map(([code,label]) => <label key={code}>
         <input name="permissions" type="checkbox" value={code} defaultChecked={selected?.permissions.includes(code)}/>{label}
       </label>)}</div>
     </fieldset>
@@ -154,13 +159,13 @@ function UserForm({ selected, labels, onClose, onSave, currentUserId, cloud }: {
           onSave(undefined, reply.id, selected.active ? 'Usuário desativado com sucesso.' : 'Usuário reativado com sucesso.');
         });
       }}>{selected.active ? 'Desativar conta' : 'Reativar conta'}</button>}
-      {!cloud && selected?.active === 1 && selected.id !== currentUserId && <button type="button" className="secondary danger" disabled={action.pending} onClick={() => {
-        if (!window.confirm('Gerar um novo convite invalida a senha atual e encerra as sessões desta conta. Continuar?')) return;
+      {selected?.active === 1 && selected.id !== currentUserId && <button type="button" className={'secondary' + (cloud ? '' : ' danger')} disabled={action.pending} onClick={() => {
+        if (!cloud && !window.confirm('Gerar um novo convite invalida a senha atual e encerra as sessões desta conta. Continuar?')) return;
         void action.run(async () => {
           const reply = await api<{ token: string }>('users/' + selected.id + '/reset', 'POST');
           onSave(reply.token, undefined, 'Novo convite gerado com sucesso.');
         });
-      }}>Redefinir senha por convite</button>}
+      }}>{cloud ? 'Gerar novo convite' : 'Redefinir senha por convite'}</button>}
     </div>
   </form>;
 }

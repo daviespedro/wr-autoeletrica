@@ -2,7 +2,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { audit, now } from './db.mjs';
 import { verifyCloudPassword } from './supabase.mjs';
 import { withTransaction } from './persistence.mjs';
-import { check, found, id, page, pick, search, str, version } from './validation.mjs';
+import { check, email, found, id, page, pick, search, str, version } from './validation.mjs';
 
 export const permissionLabels = {
   'company.read': 'Consultar empresa', 'company.write': 'Editar empresa',
@@ -199,11 +199,11 @@ export async function usersList(db, user, query) {
   return { rows: rows.slice(0, limit).map(row => ({ ...row, permissions: JSON.parse(row.permissions) })), more: rows.length > limit };
 }
 export async function writeUser(db, user, body, userId) {
-  allow(user, 'users.write');
+  allowUserManagement(user);
   const username = usernameOf(body.username);
   const name = str(body.name, 'name', { required: true, max: 120 });
   const permissions = permissionsOf(body.permissions);
-  check(canManage(user, permissions), 'Somente a conta gestora pode conceder essas permissões.', 'permissions', 403);
+  if (db.cloud && !userId) return createCloudUser(db, user, username, name, permissions, body.email);
   return (await withTransaction(db, async () => {
     if (!userId) {
       const result = (await db.prepare('INSERT INTO users(username,name,permissions,createdAt) VALUES (?,?,?,?)').run(username, name, JSON.stringify(permissions), now()));
@@ -215,7 +215,6 @@ export async function writeUser(db, user, body, userId) {
     const active = pick(body.active, [true, false], 'active');
     check(!stored.owner || (user.owner && active && ['users.read', 'users.write'].every(permission => permissions.includes(permission))),
       'A conta gestora deve permanecer ativa e com acesso administrativo.', undefined, 403);
-    check(canManage(user, JSON.parse(stored.permissions)), 'Somente a conta gestora pode editar esta conta.', undefined, 403);
     const changed = username !== stored.username || Number(active) !== stored.active ||
       JSON.stringify(permissions) !== JSON.stringify(JSON.parse(stored.permissions).sort());
     (await db.prepare('UPDATE users SET username=?, name=?, permissions=?, active=?, version=version+1 WHERE id=?')
@@ -228,15 +227,63 @@ export async function writeUser(db, user, body, userId) {
     return { id: userId };
   }));
 }
-function canManage(actor, permissions) {
-  return actor.owner || permissions.every(permission => !permission.startsWith('users.') && has(actor, permission));
+function allowUserManagement(user) {
+  allow(user, 'users.write');
+  check(user.owner, 'Somente o gestor pode gerenciar usuários.', undefined, 403);
+}
+async function cloudInvite(db, address, authId) {
+  const admin = db.cloud.admin.auth.admin;
+  const { data, error } = await admin.generateLink({ type:'invite', email:address });
+  check(!error && data.user?.id === authId && data.properties?.verification_type === 'invite' && data.properties.hashed_token,
+    'Não foi possível gerar o convite. Tente novamente.', undefined, 502);
+  return data.properties.hashed_token;
+}
+async function createCloudUser(db, actor, username, name, permissions, value) {
+  const address = email(value).toLowerCase();
+  check(address, 'Informe o e-mail da conta.', 'email');
+  const admin = db.cloud.admin.auth.admin;
+  let authId;
+  try {
+    return await withTransaction(db, async () => {
+      check(!await db.prepare('SELECT id FROM users WHERE username=?').get(username), 'Esse nome de usuário já está em uso.', 'username', 409);
+      check(!await db.prepare('SELECT id FROM users WHERE lower(email)=?').get(address), 'Esse e-mail já está em uso.', 'email', 409);
+      const created = await admin.createUser({ email:address });
+      check(!['email_exists','user_already_exists'].includes(created.error?.code), 'Esse e-mail já está em uso.', 'email', 409);
+      check(!created.error && created.data.user?.id, 'Não foi possível criar a conta online. Tente novamente.', undefined, 502);
+      authId = created.data.user.id;
+      const result = await db.prepare('INSERT INTO users(username,name,permissions,createdAt,authId,email) VALUES (?,?,?,?,?,?)')
+        .run(username, name, JSON.stringify(permissions), now(), authId, address);
+      const userId = Number(result.lastInsertRowid);
+      const token = await cloudInvite(db, address, authId);
+      await audit(db, actor.id, 'users.invite', userId);
+      return { id:userId, token };
+    });
+  } catch (error) {
+    if (authId) {
+      try {
+        const saved = await db.prepare('SELECT id FROM users WHERE authId=?').get(authId);
+        if (!saved && (await admin.deleteUser(authId)).error) throw new Error('Falha na limpeza do Supabase Auth.');
+      } catch {
+        console.error('Não foi possível verificar a limpeza de um cadastro online interrompido.');
+      }
+    }
+    throw error;
+  }
 }
 export async function resetUser(db, user, userId) {
-  allow(user, 'users.write');
+  allowUserManagement(user);
   check(userId !== user.id, 'Use Minha senha para trocar a senha da sua conta.', undefined, 403);
   return (await withTransaction(db, async () => {
-    const stored = found((await db.prepare('SELECT permissions FROM users WHERE id=?').get(id(userId, 'id'))));
-    check(canManage(user, JSON.parse(stored.permissions)), 'Somente a conta gestora pode redefinir esta conta.', undefined, 403);
+    if (db.cloud) {
+      const stored = found(await db.prepare('SELECT active,email,authId FROM users WHERE id=?').get(id(userId, 'id')));
+      check(stored.active && stored.email && stored.authId, 'Reative o usuário antes de gerar o convite.', undefined, 409);
+      const { data, error } = await db.cloud.admin.auth.admin.getUserById(stored.authId);
+      check(!error && data.user?.email?.toLowerCase() === stored.email.toLowerCase(), 'A conta de e-mail não está disponível.', undefined, 409);
+      check(!data.user.email_confirmed_at && !data.user.last_sign_in_at, 'Este usuário já ativou a conta. A senha pode ser alterada em Minha senha.', undefined, 409);
+      const token = await cloudInvite(db, stored.email, stored.authId);
+      await audit(db, user.id, 'users.invite', userId);
+      return { token };
+    }
     return { token: (await invite(db, userId, user.id)) };
   }));
 }
